@@ -377,6 +377,7 @@ def list_voices():
         "default_format": DEFAULT_FORMAT,
         "sample_rates": list(SAMPLE_RATES),
         "default_sample_rate": DEFAULT_SAMPLE_RATE,
+        "max_text_chars": MAX_TEXT_CHARS,
     }
 
 

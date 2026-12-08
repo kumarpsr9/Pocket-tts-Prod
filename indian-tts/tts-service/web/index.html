@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TTS Playground</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #16181d; --muted: #5d6470;
+    --border: #d9dde3; --accent: #0f766e; --accent-text: #ffffff;
+    --ok: #15803d; --bad: #b91c1c; --field: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --panel: #171a21; --text: #e8eaee; --muted: #9aa3b0;
+      --border: #2a2f3a; --accent: #2dd4bf; --accent-text: #06201d;
+      --ok: #4ade80; --bad: #f87171; --field: #10131a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans Telugu", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 48px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 1.4rem; margin: 0; }
+  .status { font-size: 0.85rem; color: var(--muted); }
+  .status b.ok { color: var(--ok); } .status b.bad { color: var(--bad); }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-top: 20px; }
+  label { display: block; font-size: 0.8rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  textarea, select, input[type=number] {
+    width: 100%; font: inherit; color: var(--text); background: var(--field);
+    border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+  }
+  textarea { min-height: 120px; resize: vertical; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin-top: 16px; }
+  .speed-row { display: flex; align-items: center; gap: 10px; }
+  .speed-row input[type=range] { flex: 1; accent-color: var(--accent); }
+  .speed-row output { font-variant-numeric: tabular-nums; min-width: 3.5em; text-align: right; }
+  .samples { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .chip { font: inherit; font-size: 0.8rem; background: transparent; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+  .chip:hover { color: var(--text); }
+  .actions { display: flex; align-items: center; gap: 14px; margin-top: 18px; flex-wrap: wrap; }
+  button.primary { font: inherit; font-weight: 600; background: var(--accent); color: var(--accent-text); border: 0; border-radius: 8px; padding: 10px 20px; cursor: pointer; }
+  button.primary:disabled { opacity: 0.6; cursor: progress; }
+  .meta { font-size: 0.85rem; color: var(--muted); }
+  .error { color: var(--bad); font-size: 0.9rem; margin-top: 12px; white-space: pre-wrap; }
+  audio { width: 100%; margin-top: 14px; }
+  .result a { color: var(--accent); font-size: 0.9rem; }
+  pre { background: var(--field); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 0.8rem; margin: 10px 0 0; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 0.9rem; }
+  .check input { accent-color: var(--accent); width: 16px; height: 16px; }
+  .converted { margin-top: 14px; }
+  .converted pre { white-space: pre-wrap; font-size: 0.95rem; font-family: inherit; }
+  details summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Indic Tiny TTS Playground</h1>
+    <div class="status" id="status">Checking server…</div>
+  </header>
+
+  <section class="panel">
+    <label for="text">Text</label>
+    <textarea id="text">నమస్కారం, మీరు ఎలా ఉన్నారు?</textarea>
+    <div class="samples">
+      <button class="chip" data-lang="telugu" data-text="నమస్కారం, మీరు ఎలా ఉన్నారు?">Telugu greeting</button>
+      <button class="chip" data-lang="telugu" data-text="కృత్రిమ మేధస్సు మరియు సహజ భాషా ప్రాసెసింగ్ సాంకేతికతలు నేడు సమాచార ప్రసారంలో విప్లవాత్మక మార్పులు తెస్తున్నాయి.">Telugu sentence</button>
+      <button class="chip" data-lang="telugu" data-text="నేను ప్రతిరోజూ ఉదయం 9 గంటలకు office కి వెళ్తాను. Meeting 10:30 కి ఉంది, fees ₹1,500.">Telugu + English + numbers</button>
+      <button class="chip" data-lang="english" data-text="Hello and welcome to the Indic Tiny TTS speech service.">English sentence</button>
+    </div>
+
+    <div class="grid">
+      <div>
+        <label for="language">Language</label>
+        <select id="language">
+          <option value="">Auto-detect</option>
+          <option value="telugu">Telugu</option>
+          <option value="english">English</option>
+        </select>
+      </div>
+      <div>
+        <label for="voice">Voice</label>
+        <select id="voice">
+          <option value="female">Female</option>
+          <option value="male">Male</option>
+        </select>
+      </div>
+      <div>
+        <label for="seed">Seed (optional)</label>
+        <input id="seed" type="number" min="0" step="1" placeholder="42">
+      </div>
+    </div>
+
+    <div style="margin-top:16px">
+      <label for="speed">Speed</label>
+      <div class="speed-row">
+        <input id="speed" type="range" min="0.5" max="2" step="0.05" value="1.1">
+        <output id="speed-out">1.10x</output>
+      </div>
+    </div>
+
+    <label class="check" for="convert">
+      <input id="convert" type="checkbox" checked>
+      Read numbers &amp; English words in Telugu (Telugu text only, via <code>/v1/normalize/telugu</code>)
+    </label>
+
+    <div class="actions">
+      <button class="primary" id="go">Synthesize</button>
+      <span class="meta" id="meta"></span>
+    </div>
+    <div class="error" id="error" hidden></div>
+
+    <div class="converted" id="converted" hidden>
+      <label>Text sent to the model</label>
+      <pre id="converted-text"></pre>
+    </div>
+
+    <div class="result" id="result" hidden>
+      <audio id="player" controls></audio>
+      <a id="download" download="speech.wav" href="#">Download WAV</a>
+    </div>
+  </section>
+
+  <section class="panel">
+    <details>
+      <summary>Equivalent API request</summary>
+      <pre id="curl"></pre>
+    </details>
+  </section>
+</main>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const DEFAULT_SPEED = { telugu: 1.1, english: 1.0 };
+  let audioUrl = null;
+
+  async function loadStatus() {
+    try {
+      const [health, voices] = await Promise.all([
+        fetch('/health').then(r => r.json()),
+        fetch('/v1/voices').then(r => r.json()),
+      ]);
+      for (const v of voices.voices || []) DEFAULT_SPEED[v.language] = v.default_speed;
+      const ok = health.status === 'healthy';
+      $('status').innerHTML = `Server: <b class="${ok ? 'ok' : 'bad'}">${health.status}</b> · ${health.backend} · ${health.sample_rate} Hz`;
+      applyDefaultSpeed();
+    } catch (e) {
+      $('status').innerHTML = 'Server: <b class="bad">unreachable</b>';
+    }
+  }
+
+  function applyDefaultSpeed() {
+    const lang = $('language').value;
+    if (lang) { $('speed').value = DEFAULT_SPEED[lang]; updateSpeedLabel(); }
+    updateCurl();
+  }
+  function updateSpeedLabel() { $('speed-out').textContent = Number($('speed').value).toFixed(2) + 'x'; }
+
+  const TELUGU_RE = /[\u0C00-\u0C7F]/;
+  // Telugu if chosen, or (auto-detect) if the text has Telugu letters: the server's own fallback rule.
+  function isTelugu(body) { return body.language ? body.language === 'telugu' : TELUGU_RE.test(body.text); }
+  function willConvert(body) { return $('convert').checked && isTelugu(body); }
+
+  async function postJson(url, body) {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { msg += ': ' + (await res.json()).error; } catch (_) {}
+      throw new Error(msg);
+    }
+    return res;
+  }
+
+  function buildBody() {
+    const body = { text: $('text').value.trim(), voice: $('voice').value, speed: Number($('speed').value) };
+    if ($('language').value) body.language = $('language').value;
+    if ($('seed').value !== '') body.seed = Number($('seed').value);
+    return body;
+  }
+
+  function updateCurl() {
+    const b = buildBody();
+    const q = o => JSON.stringify(o).replace(/'/g, "'\\''");
+    const conv = willConvert(b);
+    const { language, ...rest } = b;  // /v1/normalize/telugu is always Telugu
+    $('curl').textContent = (conv ? '# numbers and English words -> Telugu words, then Telugu audio\n' +
+      '# (converted text is in the X-Normalized-Text response header, percent-encoded)\n' : '') +
+      `curl -X POST ${location.origin}${conv ? '/v1/normalize/telugu' : '/v1/synthesize'} \\\n` +
+      `  -H 'Content-Type: application/json' \\\n  -d '${q(conv ? rest : b)}' \\\n  --output speech.wav`;
+  }
+
+  async function synthesize() {
+    const body = buildBody();
+    // Clear the previous run so a failure never leaves old audio / text on screen.
+    $('error').hidden = true; $('result').hidden = true; $('converted').hidden = true; $('meta').textContent = '';
+    $('player').pause();
+    if (!body.text) { $('error').textContent = 'Enter some text first.'; $('error').hidden = false; return; }
+
+    $('go').disabled = true; $('go').textContent = 'Synthesizing…'; $('meta').textContent = '';
+    const t0 = performance.now();
+    try {
+      const conv = willConvert(body);
+      if (conv) delete body.language;
+      const res = await postJson(conv ? '/v1/normalize/telugu' : '/v1/synthesize', body);
+      const normalized = res.headers.get('X-Normalized-Text');
+      if (conv && normalized !== null) {
+        $('converted-text').textContent = decodeURIComponent(normalized);
+        $('converted').hidden = false;
+      }
+      const type = res.headers.get('Content-Type') || '';
+      if (!type.startsWith('audio/')) throw new Error(`expected audio, got ${type || 'no content type'}; reload the page`);
+      const blob = await res.blob();
+      const ms = performance.now() - t0;
+      // 44-byte WAV header, 16-bit mono PCM
+      const seconds = Math.max(0, blob.size - 44) / 2 / 24000;
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      audioUrl = URL.createObjectURL(blob);
+      $('player').src = audioUrl;
+      $('download').href = audioUrl;
+      $('result').hidden = false;
+      $('player').play().catch(() => {});
+      $('meta').textContent = `${ms.toFixed(0)} ms round trip · ${seconds.toFixed(2)} s audio` +
+        (seconds > 0 ? ` · ${(seconds * 1000 / ms).toFixed(1)}x real-time` : '');
+    } catch (e) {
+      $('error').textContent = 'Synthesis failed: ' + e.message;
+      $('error').hidden = false;
+    } finally {
+      $('go').disabled = false; $('go').textContent = 'Synthesize';
+    }
+  }
+
+  $('go').addEventListener('click', synthesize);
+  $('text').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) synthesize(); });
+  $('language').addEventListener('change', applyDefaultSpeed);
+  $('convert').addEventListener('change', updateCurl);
+  $('speed').addEventListener('input', () => { updateSpeedLabel(); updateCurl(); });
+  for (const id of ['text', 'voice', 'seed']) $(id).addEventListener('input', updateCurl);
+  document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+    $('text').value = c.dataset.text; $('language').value = c.dataset.lang; applyDefaultSpeed();
+  }));
+
+  updateSpeedLabel(); updateCurl(); loadStatus();
+</script>
+</body>
+</html>

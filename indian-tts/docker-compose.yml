@@ -1,0 +1,38 @@
+
+
+services:
+  tts:
+    build:
+      context: .
+      dockerfile: Dockerfile.tts
+      args:
+        ORT_VERSION: ${ORT_VERSION:-1.32.0}
+    restart: unless-stopped
+    # Only the TTS settings are passed in: the Gemini key never reaches this container.
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8000"
+      DEFAULT_VOICE: ${TTS_VOICE:-female}
+      TELUGU_DEFAULT_SPEED: ${TTS_TELUGU_DEFAULT_SPEED:-1.1}
+      ENGLISH_DEFAULT_SPEED: ${TTS_ENGLISH_DEFAULT_SPEED:-1.0}
+      ENGLISH_TEMPERATURE: ${TTS_ENGLISH_TEMPERATURE:-0.5}
+      TELUGU_LOUDNESS_DBFS: ${TTS_TELUGU_LOUDNESS_DBFS:--15}
+      ORT_INTRA_OP_THREADS: ${TTS_ORT_INTRA_OP_THREADS:-2}
+      PLAYGROUND_BASE_URL: ${TTS_PLAYGROUND_BASE_URL-/playground}
+    ports:
+      - "${TTS_PORT:-8001}:8000"
+    volumes:
+      # Models live in a named volume; the entrypoint downloads them on first start
+      # (or links them from the mounted Hugging Face cache if present).
+      - tts-models:/app/models
+      - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 180s
+      retries: 3
+
+
+volumes:
+  tts-models:

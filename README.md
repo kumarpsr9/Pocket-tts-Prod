@@ -19,6 +19,14 @@ client ──> nginx :8086 ──/gen/*────> pocket-tts API :8000  (Fast
 
 Base URL through nginx: `http://<server>:8086/gen`. The API also listens directly on `http://<server>:8000`.
 
+**Web console and developer docs** (served by nginx from `./frontend`):
+
+| URL | What |
+|---|---|
+| `http://<server>:8086/` | Voice Studio: try both engines, every voice, format and language |
+| `http://<server>:8086/docs.html` | **API reference** for Pocket TTS (`/gen/`) and Indic TTS (`/indic/`): every endpoint, field, response header and error, with curl, JavaScript and Python examples |
+| `http://<server>:8086/indic/` | Indic TTS API (Telugu, Indian English, Hindi, Tamil, Kannada and 7 more languages) |
+
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/tts` | Generate speech and return the audio in the response (nothing stored) |
@@ -189,8 +197,8 @@ cp .env.example .env               # every setting is optional; edit what you ne
 | `QUEUE_TIMEOUT_SECONDS` | `300` | Max wait for a free worker before a `503` |
 | `MAX_CONNECTIONS_PER_WORKER` | *(empty)* | Optional: reject with `503` above this many open connections per worker |
 | `USE_JEMALLOC` | `1` | Faster memory allocator for PyTorch |
-| `TTS_CPUS` / `TTS_MEMORY` | `0` (no limit) | Docker CPU and memory caps, e.g. `31` / `64g` |
-| `TTS_START_PERIOD` | `180s` | Healthcheck grace time while workers load |
+| `POCKET_CPUS` / `POCKET_MEMORY` | `0` (no limit) | Docker CPU and memory caps, e.g. `31` / `64g` |
+| `POCKET_START_PERIOD` | `180s` | Healthcheck grace time while workers load |
 | `DEFAULT_VOICE` | `edtech` | Voice used when a request has no `voice` |
 | `PRELOAD_VOICES` | `edtech,clone` | Voices prepared at startup |
 | `DEFAULT_FORMAT` | `mp3` | Format used when a request has no `format` |
@@ -224,9 +232,9 @@ this model: it is small, generates one 80 ms frame at a time, and has no batchin
 
 ```ini
 WEB_CONCURRENCY=30
-TTS_CPUS=31
-TTS_MEMORY=64g
-TTS_START_PERIOD=300s
+POCKET_CPUS=31
+POCKET_MEMORY=64g
+POCKET_START_PERIOD=300s
 TORCH_THREADS=1
 REDIS_MAXMEMORY=8gb
 ```
@@ -239,7 +247,7 @@ Don't use `auto` on hyper-threaded servers, because it counts logical CPUs.
 
 ```ini
 WEB_CONCURRENCY=4
-TTS_MEMORY=6g
+POCKET_MEMORY=6g
 ```
 
 If a container stops with exit code `137` (`OOMKilled`), there are too many workers for the memory available.

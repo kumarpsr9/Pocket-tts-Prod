@@ -1,0 +1,83 @@
+# ==============================================================================
+# tts-service: multi-stage C++20 ONNX Runtime build
+# Build context is the workspace root (see docker-compose.yml / .dockerignore).
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Stage 1: fetch libonnxruntime.so for the target architecture.
+# The PyPI onnxruntime wheel ships the C API shared library, and pip picks the
+# right wheel for the build platform (aarch64 / x86_64). The vendored headers in
+# include/onnxruntime are ORT API v23, so any ORT >= 1.23 works.
+# ------------------------------------------------------------------------------
+FROM python:3.12-slim AS ort
+ARG ORT_VERSION=1.32.0
+RUN pip download --no-deps --only-binary=:all: -d /tmp/whl "onnxruntime==${ORT_VERSION}" \
+    && python -m zipfile -e /tmp/whl/onnxruntime-*.whl /tmp/ort \
+    && mkdir -p /ort/lib \
+    && cp /tmp/ort/onnxruntime/capi/libonnxruntime.so.* /ort/lib/ \
+    && cd /ort/lib \
+    && ln -sf libonnxruntime.so.* libonnxruntime.so.1 \
+    && ln -sf libonnxruntime.so.1 libonnxruntime.so
+
+# ------------------------------------------------------------------------------
+# Stage 2: build
+# ------------------------------------------------------------------------------
+FROM ubuntu:24.04 AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    cmake \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+
+# Copy source tree (see /.dockerignore) and the ONNX Runtime library
+COPY tts-service/ .
+COPY --from=ort /ort/lib /workspace/lib
+
+# Build C++20 binaries. BUILD_JOBS limits parallel compilers (each needs ~0.5-1 GB RAM:
+# httplib/json headers are heavy); default = all cores.
+ARG BUILD_JOBS=0
+RUN cmake -B build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build -j"$( [ "$BUILD_JOBS" -gt 0 ] && echo "$BUILD_JOBS" || nproc )" --target tts_server tts_cli
+
+# ==============================================================================
+# Runtime Stage
+# ==============================================================================
+FROM ubuntu:24.04 AS runtime
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    libgomp1 \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --from=builder /workspace/build/tts_server /app/build/tts_server
+COPY --from=builder /workspace/build/tts_cli /app/build/tts_cli
+COPY --from=builder /workspace/lib /app/lib
+COPY tts-service/config.onnx.env /app/config.onnx.env
+COPY tts-service/web /app/web
+COPY tts-service/scripts/docker-entrypoint.sh /app/scripts/
+
+ENV HOST=0.0.0.0
+ENV PORT=8000
+ENV LD_LIBRARY_PATH=/app/lib
+# Settings come from the stack's shared .env as INDIC_<KEY> (e.g. INDIC_LANGUAGES); unprefixed names
+# there belong to Pocket TTS. Defaults are in config.onnx.env.
+ENV CONFIG_ENV_PREFIX=INDIC_
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=3 \
+  CMD curl -f http://localhost:8000/health || exit 1
+
+# Entrypoint checks the mounted models (offline, no downloads), then runs the server
+ENTRYPOINT ["bash", "/app/scripts/docker-entrypoint.sh"]
+CMD ["config.onnx.env"]

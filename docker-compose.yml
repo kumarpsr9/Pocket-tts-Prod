@@ -1,4 +1,7 @@
-# All settings can be overridden in .env (see .env.example).
+# All settings live in one .env file (template: .env.example). No settings are written here:
+#  * pocket-tts and indian-tts load .env with env_file (indian-tts reads only its INDIC_* keys);
+#  * the ${...} below are the few values Docker needs itself (ports, CPU/memory limits, build args,
+#    Redis memory). They also come from .env; the value after :- is the default when .env omits it.
 services:
   pocket-tts:
     build:
@@ -10,31 +13,13 @@ services:
       - ./models:/models:ro     # filled once by scripts/fetch_models.sh
       - ./voices:/voices:ro     # voices: <name>.wav (cloning) or <name>.safetensors
       - ./output:/app/output
-    env_file:
+    env_file:                 # one .env for the whole stack; this service reads the "Pocket TTS" keys
       - path: ./.env
         required: false
-    environment:
-      HF_HUB_OFFLINE: "1"
-      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-8}
-      TORCH_THREADS: ${TORCH_THREADS:-1}
-      QUEUE_TIMEOUT_SECONDS: ${QUEUE_TIMEOUT_SECONDS:-300}
-      MAX_CONNECTIONS_PER_WORKER: ${MAX_CONNECTIONS_PER_WORKER:-}
-      USE_JEMALLOC: ${USE_JEMALLOC:-1}
-      DEFAULT_VOICE: ${DEFAULT_VOICE:-edtech}
-      PRELOAD_VOICES: ${PRELOAD_VOICES:-edtech,clone}
-      DEFAULT_FORMAT: ${DEFAULT_FORMAT:-mp3}
-      DEFAULT_SAMPLE_RATE: ${DEFAULT_SAMPLE_RATE:-24000}
-      MAX_TEXT_CHARS: ${MAX_TEXT_CHARS:-5000}
-      OUTPUT_GAIN: ${OUTPUT_GAIN:-2.0}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      CACHE_ENABLED: ${CACHE_ENABLED:-1}
-      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-604800}
-      CACHE_MAX_ITEM_BYTES: ${CACHE_MAX_ITEM_BYTES:-10485760}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
-    cpus: ${TTS_CPUS:-0}
-    mem_limit: ${TTS_MEMORY:-0}
+    cpus: ${POCKET_CPUS:-0}
+    mem_limit: ${POCKET_MEMORY:-0}
     ports:
-      - 8000:8000
+      - ${POCKET_HOST_PORT:-8000}:8000
     depends_on:
       - redis          # the API keeps working (without cache) if Redis is down
     restart: unless-stopped
@@ -43,7 +28,34 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: ${TTS_START_PERIOD:-180s}
+      start_period: ${POCKET_START_PERIOD:-180s}
+
+  # Indic TTS: Telugu, Indian English + 10 Indian languages (C++20 / ONNX Runtime), source in ./indian-tts.
+  # Offline: models come from ./models/indian-tts (scripts/fetch_models.sh), mounted read-only.
+  indian-tts:
+    build:
+      context: ./indian-tts
+      dockerfile: Dockerfile.tts
+      args:
+        ORT_VERSION: ${INDIC_ORT_VERSION:-1.32.0}
+        BUILD_JOBS: ${INDIC_BUILD_JOBS:-0}
+    container_name: indian-tts
+    restart: unless-stopped
+    env_file:                 # same .env; the image reads only INDIC_* keys (CONFIG_ENV_PREFIX)
+      - path: ./.env
+        required: false
+    volumes:
+      - ./models/indian-tts:/app/models:ro
+    ports:
+      - ${INDIC_HOST_PORT:-8001}:8000
+    cpus: ${INDIC_CPUS:-0}
+    mem_limit: ${INDIC_MEMORY:-0}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
 
   # Audio cache: in-memory only, least-recently-used entries are evicted at the limit.
   # Not published on any host port: only reachable by the API on the compose network.
@@ -70,12 +82,15 @@ services:
   nginx:
     image: nginx:latest
     ports:
-      - 8086:80
+      - ${NGINX_HOST_PORT:-8086}:80
     restart: always
     tty: true
     depends_on:
       pocket-tts:
         condition: service_healthy
+      indian-tts:
+        condition: service_started   # resolved lazily by nginx; may still be loading
     volumes:
       - ./nginx/conf.d:/etc/nginx/conf.d/:ro
+      - ./frontend:/usr/share/nginx/html/app:ro   # common web console for all TTS services
       - ./output:/usr/share/nginx/html/output:ro

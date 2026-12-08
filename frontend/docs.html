@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API reference · Voice Studio</title>
+  <meta name="description" content="Developer reference for the Pocket TTS and Indic TTS HTTP APIs.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Telugu:wdth,wght@75..125,300..800&display=swap">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="docs.css">
+</head>
+<body class="docs">
+  <a class="skip" href="#content">Skip to the reference</a>
+
+  <header class="masthead">
+    <div class="masthead__title">
+      <h1>API reference</h1>
+      <p>Everything a developer needs to call Pocket TTS and Indic TTS over HTTP.</p>
+    </div>
+    <nav class="masthead__links" aria-label="Site">
+      <a href="/">Voice Studio</a>
+      <a href="/docs.html" aria-current="page">API reference</a>
+    </nav>
+  </header>
+
+  <div class="docs__layout">
+    <nav class="toc" aria-label="On this page">
+      <p class="toc__title">On this page</p>
+      <ol>
+        <li><a href="#start">Getting started</a></li>
+        <li><a href="#pocket">Pocket TTS</a>
+          <ol>
+            <li><a href="#pocket-tts"><span class="m m--post">POST</span> /gen/tts</a></li>
+            <li><a href="#pocket-save"><span class="m m--post">POST</span> /gen/save</a></li>
+            <li><a href="#pocket-voices"><span class="m m--get">GET</span> /gen/voices</a></li>
+            <li><a href="#pocket-health"><span class="m m--get">GET</span> /gen/health</a></li>
+            <li><a href="#pocket-formats">Formats and rates</a></li>
+          </ol>
+        </li>
+        <li><a href="#indic">Indic TTS</a>
+          <ol>
+            <li><a href="#indic-synthesize"><span class="m m--post">POST</span> /indic/v1/synthesize</a></li>
+            <li><a href="#indic-speech"><span class="m m--post">POST</span> /indic/v1/audio/speech</a></li>
+            <li><a href="#indic-normalize"><span class="m m--post">POST</span> /indic/v1/normalize/telugu</a></li>
+            <li><a href="#indic-voices"><span class="m m--get">GET</span> /indic/v1/voices</a></li>
+            <li><a href="#indic-health"><span class="m m--get">GET</span> /indic/health</a></li>
+            <li><a href="#indic-languages">Languages and voices</a></li>
+          </ol>
+        </li>
+        <li><a href="#errors">Errors</a></li>
+        <li><a href="#files">Saved files</a></li>
+      </ol>
+    </nav>
+
+    <main id="content" class="docs__main">
+
+      <!-- =========================================================== start -->
+      <section id="start" class="doc-section">
+        <h2>Getting started</h2>
+        <p>All APIs are served by one gateway. The examples on this page use its address:</p>
+        <pre class="code"><code><span class="base"></span></code></pre>
+
+        <div class="cards">
+          <div class="card">
+            <h3>Pocket TTS <span class="path">/gen/</span></h3>
+            <p>English speech with cloned voices (<code>edtech</code>, <code>clone</code>) and built-in voices.
+              Seven output formats from MP3 to 8 kHz telephony, an audio cache, and files saved on the server.</p>
+          </div>
+          <div class="card">
+            <h3>Indic TTS <span class="path">/indic/</span></h3>
+            <p>Telugu, Indian English, Hindi, Tamil, Kannada and more, each with a female and a male voice.
+              WAV output with adjustable speed, pitch and volume.</p>
+          </div>
+        </div>
+
+        <ul class="facts">
+          <li><strong>Requests</strong> are JSON: send <code>Content-Type: application/json</code>, UTF-8 text.</li>
+          <li><strong>No authentication</strong> is built in. Put the gateway behind your own firewall, VPN or auth proxy before exposing it.</li>
+          <li><strong>Timeouts:</strong> the gateway waits up to 600 s for Pocket TTS and 300 s for Indic TTS. Long scripts take time; split them by paragraph for faster first audio.</li>
+          <li><strong>Text limits:</strong> 5000 characters per request on both engines (configurable: <code>MAX_TEXT_CHARS</code>, <code>INDIC_MAX_TEXT_CHARS</code>). Request bodies are limited to 1 MB.</li>
+          <li><strong>Deterministic:</strong> the same text and settings give the same audio, so responses can be cached by your app.</li>
+        </ul>
+      </section>
+
+      <!-- =========================================================== pocket -->
+      <section id="pocket" class="doc-section">
+        <h2>Pocket TTS</h2>
+        <p class="lead">Base path <code>/gen</code>. Runs several worker processes; each synthesises one request at a time.
+          When all are busy, requests wait up to <code>QUEUE_TIMEOUT_SECONDS</code> (300 s) and then get <code>503</code>.</p>
+
+        <!-- /gen/tts -->
+        <article id="pocket-tts" class="endpoint">
+          <h3><span class="m m--post">POST</span> <span class="ep">/gen/tts</span></h3>
+          <p>Synthesise speech and return the audio in the response body. Nothing is stored on the server.
+            Use this for voice bots, IVR and playback in your app.</p>
+
+          <h4>Request body</h4>
+          <table class="params">
+            <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><code>id</code> <span class="req">required</span></td><td>string</td>
+                <td>Your reference for the clip; used in the download filename. Letters, digits, <code>_ - .</code>, max 128, starting with a letter or digit.</td></tr>
+              <tr><td><code>text</code> <span class="req">required</span></td><td>string</td>
+                <td>What to say. Whitespace is collapsed. Max 5000 characters.</td></tr>
+              <tr><td><code>voice</code></td><td>string</td>
+                <td>Voice name from <a href="#pocket-voices">/gen/voices</a>. Default <code>edtech</code>. <code>clone.wav</code> is accepted as <code>clone</code>.</td></tr>
+              <tr><td><code>format</code></td><td>string</td>
+                <td><code>mp3</code> (default), <code>wav</code>, <code>flac</code>, <code>opus</code>, <code>pcm</code>, <code>mulaw</code>, <code>alaw</code>. See <a href="#pocket-formats">formats</a>.</td></tr>
+              <tr><td><code>sample_rate</code></td><td>integer</td>
+                <td>Hz: <code>8000</code>, <code>16000</code>, <code>22050</code>, <code>24000</code> (default, native), <code>44100</code>, <code>48000</code>.</td></tr>
+              <tr><td><code>cache</code></td><td>boolean</td>
+                <td>Reuse audio from the cache for identical requests. Default <code>true</code>. Send <code>false</code> for text with personal details.</td></tr>
+            </tbody>
+          </table>
+
+          <h4>Example</h4>
+          <pre class="code"><code>curl -X POST <span class="base"></span>/gen/tts \
+  -H 'Content-Type: application/json' \
+  -d '{"id": "welcome_001", "text": "Welcome to the maths class.", "voice": "edtech", "format": "mp3"}' \
+  -o welcome_001.mp3</code></pre>
+
+          <h4>Response <span class="status ok">200</span></h4>
+          <p>The audio bytes, with these headers:</p>
+          <table class="params">
+            <tbody>
+              <tr><td><code>Content-Type</code></td><td>e.g. <code>audio/mpeg</code>; raw formats include the rate, e.g. <code>audio/PCMU;rate=8000;channels=1</code></td></tr>
+              <tr><td><code>Content-Disposition</code></td><td><code>attachment; filename="&lt;id&gt;_&lt;voice&gt;.&lt;ext&gt;"</code></td></tr>
+              <tr><td><code>X-Audio-Format</code></td><td>The format, e.g. <code>mp3</code></td></tr>
+              <tr><td><code>X-Sample-Rate</code></td><td>The rate in Hz</td></tr>
+              <tr><td><code>X-Cache</code></td><td><code>HIT</code> (from cache), <code>MISS</code> (synthesised and cached) or <code>BYPASS</code> (cache off or unavailable)</td></tr>
+            </tbody>
+          </table>
+
+          <details class="more">
+            <summary>Telephony example: 8 kHz μ-law for Twilio</summary>
+            <pre class="code"><code>curl -X POST <span class="base"></span>/gen/tts \
+  -H 'Content-Type: application/json' \
+  -d '{"id": "ivr_menu", "text": "Press one for admissions.", "format": "mulaw", "sample_rate": 8000}' \
+  -o ivr_menu.ulaw</code></pre>
+          </details>
+          <details class="more">
+            <summary>JavaScript (browser or Node 18+)</summary>
+            <pre class="code"><code>const res = await fetch("<span class="base"></span>/gen/tts", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ id: "welcome_001", text: "Welcome to today's class.", voice: "edtech" }),
+});
+if (!res.ok) throw new Error((await res.json()).detail);
+const audio = await res.blob();               // audio/mpeg
+new Audio(URL.createObjectURL(audio)).play();  // browser playback</code></pre>
+          </details>
+          <details class="more">
+            <summary>Python (requests)</summary>
+            <pre class="code"><code>import requests
+
+r = requests.post("<span class="base"></span>/gen/tts", json={
+    "id": "welcome_001", "text": "Welcome to today's class.", "voice": "edtech", "format": "wav",
+}, timeout=600)
+r.raise_for_status()
+open("welcome_001.wav", "wb").write(r.content)
+print(r.headers["X-Cache"])</code></pre>
+          </details>
+        </article>
+
+        <!-- /gen/save -->
+        <article id="pocket-save" class="endpoint">
+          <h3><span class="m m--post">POST</span> <span class="ep">/gen/save</span></h3>
+          <p>Synthesise speech, save it on the server and return its URL. Use this for course content and
+            announcements that are played many times. Saved audio is peak-normalised and boosted by
+            <code>OUTPUT_GAIN</code> (2.0). Saving the same <code>folder_name</code> and <code>id</code> again replaces the file.</p>
+
+          <h4>Request body</h4>
+          <p>All the fields of <a href="#pocket-tts">/gen/tts</a>, plus:</p>
+          <table class="params">
+            <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><code>folder_name</code> <span class="req">required</span></td><td>string</td>
+                <td>Folder under <code>/output/</code>. Letters, digits, <code>_ -</code>; up to 5 levels separated by <code>/</code>, e.g. <code>course/unit1</code>.</td></tr>
+            </tbody>
+          </table>
+
+          <h4>Example</h4>
+          <pre class="code"><code>curl -X POST <span class="base"></span>/gen/save \
+  -H 'Content-Type: application/json' \
+  -d '{"id": "lesson_01", "text": "In this lesson we learn fractions.", "folder_name": "maths/unit1"}'</code></pre>
+
+          <h4>Response <span class="status ok">200</span></h4>
+          <pre class="code"><code>{
+  "status": "success",
+  "id": "lesson_01",
+  "voice": "edtech",
+  "format": "mp3",
+  "sample_rate": 24000,
+  "file_path": "output/maths/unit1/lesson_01.mp3",
+  "url": "/output/maths/unit1/lesson_01.mp3",
+  "cache": "MISS"
+}</code></pre>
+          <p>Fetch the file at <code><span class="base"></span>/output/maths/unit1/lesson_01.mp3</code>. See <a href="#files">saved files</a>.</p>
+        </article>
+
+        <!-- /gen/voices -->
+        <article id="pocket-voices" class="endpoint">
+          <h3><span class="m m--get">GET</span> <span class="ep">/gen/voices</span></h3>
+          <p>The voices, formats, sample rates and limits this server accepts.</p>
+          <pre class="code"><code>curl <span class="base"></span>/gen/voices</code></pre>
+          <h4>Response <span class="status ok">200</span></h4>
+          <pre class="code"><code>{
+  "default": "edtech",
+  "voices": ["alba", "azelma", "clone", "cosette", "edtech", "eponine", "fantine", "javert", "jean", "marius"],
+  "formats": ["mp3", "wav", "flac", "opus", "pcm", "mulaw", "alaw"],
+  "default_format": "mp3",
+  "sample_rates": [8000, 16000, 22050, 24000, 44100, 48000],
+  "default_sample_rate": 24000,
+  "max_text_chars": 5000
+}</code></pre>
+          <p><code>edtech</code> and <code>clone</code> are cloned from recordings in the server's <code>voices/</code> folder;
+            the others are built in. Adding a recording there (and restarting) adds a voice.</p>
+        </article>
+
+        <!-- /gen/health -->
+        <article id="pocket-health" class="endpoint">
+          <h3><span class="m m--get">GET</span> <span class="ep">/gen/health</span></h3>
+          <p>Liveness and readiness for monitoring.</p>
+          <pre class="code"><code>curl <span class="base"></span>/gen/health</code></pre>
+          <h4>Response <span class="status ok">200</span></h4>
+          <pre class="code"><code>{"status": "ok", "voice_cloning": true, "cache": "ok"}</code></pre>
+          <p><code>status</code>: <code>ok</code> or <code>loading</code>. <code>cache</code>: <code>ok</code>, <code>down</code>
+            (requests still work, without caching) or <code>disabled</code>.</p>
+        </article>
+
+        <!-- formats -->
+        <article id="pocket-formats" class="endpoint endpoint--plain">
+          <h3>Formats and sample rates</h3>
+          <p>Audio is encoded once, straight from the model; there is no conversion between formats.</p>
+          <table class="params">
+            <thead><tr><th>format</th><th>Content-Type</th><th>File</th><th>Use it for</th></tr></thead>
+            <tbody>
+              <tr><td><code>mp3</code></td><td><code>audio/mpeg</code></td><td>.mp3</td><td>General use, web and mobile (default)</td></tr>
+              <tr><td><code>opus</code></td><td><code>audio/ogg</code></td><td>.ogg</td><td>Smallest files over the internet. Rates 8000, 16000, 24000, 48000 only</td></tr>
+              <tr><td><code>wav</code></td><td><code>audio/wav</code></td><td>.wav</td><td>Editing, uncompressed 16-bit</td></tr>
+              <tr><td><code>flac</code></td><td><code>audio/flac</code></td><td>.flac</td><td>Archiving, lossless</td></tr>
+              <tr><td><code>pcm</code></td><td><code>audio/L16;rate=…</code></td><td>.pcm</td><td>Voice bots and streaming: raw 16-bit little-endian mono, no header</td></tr>
+              <tr><td><code>mulaw</code></td><td><code>audio/PCMU;rate=…</code></td><td>.ulaw</td><td>Telephony (Twilio, US): raw G.711 μ-law, use 8000 Hz</td></tr>
+              <tr><td><code>alaw</code></td><td><code>audio/PCMA;rate=…</code></td><td>.alaw</td><td>Telephony (India, Europe): raw G.711 A-law, use 8000 Hz</td></tr>
+            </tbody>
+          </table>
+          <p class="note"><code>pcm</code>, <code>mulaw</code> and <code>alaw</code> have no header: the player must be told the rate
+            (from <code>X-Sample-Rate</code>) and that the audio is mono.</p>
+        </article>
+      </section>
+
+      <!-- =========================================================== indic -->
+      <section id="indic" class="doc-section">
+        <h2>Indic TTS</h2>
+        <p class="lead">Base path <code>/indic</code>. Output is always WAV: 24 kHz, 16-bit, mono.
+          Errors are JSON <code>{"error": "…"}</code>.</p>
+
+        <!-- synthesize -->
+        <article id="indic-synthesize" class="endpoint">
+          <h3><span class="m m--post">POST</span> <span class="ep">/indic/v1/synthesize</span></h3>
+          <p>Synthesise speech in any installed language. The main endpoint for this engine.</p>
+
+          <h4>Request body</h4>
+          <table class="params">
+            <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><code>text</code> <span class="req">required</span></td><td>string</td>
+                <td>What to say, in the language's own script. Max 5000 characters.</td></tr>
+              <tr><td><code>language</code></td><td>string</td>
+                <td>Name or code: <code>telugu</code>/<code>te</code>, <code>hindi</code>/<code>hi</code>, … (see <a href="#indic-languages">languages</a>).
+                  Omit to detect it from the script of the text.</td></tr>
+              <tr><td><code>voice</code></td><td>string</td>
+                <td><code>female</code> (default) or <code>male</code>, or a voice id such as <code>indic-hi-male</code> (which also sets the language).</td></tr>
+              <tr><td><code>speed</code></td><td>number</td>
+                <td>1.0 = the model's natural pace; 1.2 = faster. Range 0.25–4. Default: Telugu 1.1, others 1.0.</td></tr>
+              <tr><td><code>pitch</code></td><td>number</td>
+                <td>Semitones, −12 to 12; duration is unchanged. +2 to +4 sounds natural. Default 0 (server setting).</td></tr>
+              <tr><td><code>gain_db</code></td><td>number</td>
+                <td>Volume boost in dB, −20 to 20, through a limiter so it never clips. +3 to +6 works best. Default: server setting.</td></tr>
+              <tr><td><code>seed</code></td><td>integer</td>
+                <td>0–4294967295. Same seed, same audio; change it for a slightly different reading. Default 42.</td></tr>
+            </tbody>
+          </table>
+
+          <h4>Example</h4>
+          <pre class="code"><code>curl -X POST <span class="base"></span>/indic/v1/synthesize \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "మీ పరీక్ష ఫలితాలు రేపు విడుదల అవుతాయి.", "language": "telugu", "voice": "female"}' \
+  -o result.wav</code></pre>
+
+          <h4>Response <span class="status ok">200</span></h4>
+          <p><code>audio/wav</code> bytes, and the header <code>X-Normalized-Text</code>: the exact text the model read,
+            percent-encoded UTF-8. It shows how numbers and English words were read, and anything that was skipped.</p>
+          <pre class="code"><code>X-Normalized-Text: %E0%B0%AE%E0%B1%80%20...   →  decodeURIComponent() → "మీ పరీక్ష ఫలితాలు ..."</code></pre>
+
+          <details class="more">
+            <summary>JavaScript: play the audio and show what was read</summary>
+            <pre class="code"><code>const res = await fetch("<span class="base"></span>/indic/v1/synthesize", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ text: "आपके परीक्षा परिणाम कल घोषित किए जाएंगे।", language: "hindi", voice: "male" }),
+});
+if (!res.ok) throw new Error((await res.json()).error);
+console.log(decodeURIComponent(res.headers.get("X-Normalized-Text")));
+new Audio(URL.createObjectURL(await res.blob())).play();</code></pre>
+          </details>
+          <details class="more">
+            <summary>Python (requests)</summary>
+            <pre class="code"><code>import requests
+from urllib.parse import unquote
+
+r = requests.post("<span class="base"></span>/indic/v1/synthesize", json={
+    "text": "உங்கள் தேர்வு முடிவுகள் நாளை வெளியிடப்படும்.", "language": "tamil", "gain_db": 4,
+}, timeout=300)
+r.raise_for_status()
+open("result.wav", "wb").write(r.content)
+print(unquote(r.headers["X-Normalized-Text"]))</code></pre>
+          </details>
+        </article>
+
+        <!-- openai -->
+        <article id="indic-speech" class="endpoint">
+          <h3><span class="m m--post">POST</span> <span class="ep">/indic/v1/audio/speech</span></h3>
+          <p>OpenAI-compatible speech endpoint, for tools that already speak the OpenAI TTS API.
+            Point their base URL at <code><span class="base"></span>/indic/v1</code>.</p>
+          <table class="params">
+            <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><code>input</code> <span class="req">required</span></td><td>string</td><td>What to say.</td></tr>
+              <tr><td><code>model</code></td><td>string</td>
+                <td>Picks the language: a name, code or model id such as <code>indic-tiny-tts-telugu</code>. Omit to use the voice id or detect from the script.</td></tr>
+              <tr><td><code>voice</code></td><td>string</td><td><code>female</code>, <code>male</code> or a voice id like <code>indic-te-male</code>.</td></tr>
+              <tr><td><code>speed</code>, <code>pitch</code>, <code>gain_db</code></td><td>number</td><td>As in <a href="#indic-synthesize">/v1/synthesize</a>.</td></tr>
+            </tbody>
+          </table>
+          <p class="note">Always returns WAV: <code>response_format</code> is ignored. <code>seed</code> is not supported here; use /v1/synthesize.</p>
+          <pre class="code"><code>curl -X POST <span class="base"></span>/indic/v1/audio/speech \
+  -H 'Content-Type: application/json' \
+  -d '{"model": "indic-tiny-tts-english", "input": "Your fee is due on Monday.", "voice": "indic-en-female"}' \
+  -o speech.wav</code></pre>
+        </article>
+
+        <!-- normalize -->
+        <article id="indic-normalize" class="endpoint">
+          <h3><span class="m m--post">POST</span> <span class="ep">/indic/v1/normalize/telugu</span></h3>
+          <p>Preview how Telugu text with numbers, ₹ amounts and English words will be read.
+            (<a href="#indic-synthesize">/v1/synthesize</a> already applies this to all Telugu text.)</p>
+          <table class="params">
+            <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><code>text</code> <span class="req">required</span></td><td>string</td><td>Mixed Telugu, English and numbers.</td></tr>
+              <tr><td><code>text_only</code></td><td>boolean</td><td><code>true</code>: return the converted text as JSON, no audio. Default <code>false</code> (returns WAV).</td></tr>
+              <tr><td><code>voice</code>, <code>speed</code>, <code>pitch</code>, <code>gain_db</code>, <code>seed</code></td><td></td><td>As in /v1/synthesize, when audio is returned.</td></tr>
+            </tbody>
+          </table>
+          <pre class="code"><code>curl -X POST <span class="base"></span>/indic/v1/normalize/telugu \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "మీ fee ₹2500 ఈ నెల 15 లోపు చెల్లించండి.", "text_only": true}'</code></pre>
+          <h4>Response <span class="status ok">200</span></h4>
+          <pre class="code"><code>{
+  "text": "మీ ఫీ రెండు వేల ఐదు వందలు రూపాయలు ఈ నెల పదిహేను లోపు చెల్లించండి.",
+  "language": "telugu",
+  "english_words": {"lexicon": 1, "letters": 0, "rules": 0}
+}</code></pre>
+        </article>
+
+        <!-- voices -->
+        <article id="indic-voices" class="endpoint">
+          <h3><span class="m m--get">GET</span> <span class="ep">/indic/v1/voices</span></h3>
+          <p>Every voice of every installed language.</p>
+          <pre class="code"><code>curl <span class="base"></span>/indic/v1/voices</code></pre>
+          <h4>Response <span class="status ok">200</span></h4>
+          <pre class="code"><code>{
+  "voices": [
+    {"id": "indic-te-female", "name": "Telugu Female (Padmavathi)", "language": "telugu",
+     "locale": "te-IN", "gender": "female", "default_speed": 1.1,
+     "model_repo": "sulabhkatiyar/indic-tiny-tts-telugu"},
+    {"id": "indic-hi-male", "name": "Hindi Male", "language": "hindi", "locale": "hi-IN", ...},
+    ...
+  ]
+}</code></pre>
+        </article>
+
+        <!-- health -->
+        <article id="indic-health" class="endpoint">
+          <h3><span class="m m--get">GET</span> <span class="ep">/indic/health</span></h3>
+          <p>Readiness, installed languages and the server's defaults. Returns <code>503</code> while a model failed to load.</p>
+          <pre class="code"><code>curl <span class="base"></span>/indic/health</code></pre>
+          <h4>Response <span class="status ok">200</span></h4>
+          <pre class="code"><code>{
+  "status": "healthy",
+  "languages": ["telugu", "english", "hindi", "marathi", "bengali", "assamese",
+                "punjabi", "gujarati", "odia", "tamil", "kannada", "malayalam"],
+  "models_loaded": {"telugu": true, "english": true, "hindi": true, ...},
+  "telugu_speed_default": 1.1, "english_speed_default": 1.0, "other_speed_default": 1.0,
+  "english_pitch_default": 0.0, "telugu_pitch_default": 0.0,
+  "output_gain_db_default": 4.0, "max_text_chars": 5000,
+  "sample_rate": 24000, "backend": "onnx-cpp20", "device": "cpu"
+}</code></pre>
+        </article>
+
+        <!-- languages -->
+        <article id="indic-languages" class="endpoint endpoint--plain">
+          <h3>Languages and voices</h3>
+          <p>Each language has a female and a male voice: <code>indic-&lt;code&gt;-female</code> and <code>indic-&lt;code&gt;-male</code>.
+            Which languages are installed is set on the server (<code>INDIC_LANGUAGES</code>); <a href="#indic-health">/indic/health</a> lists them.
+            Asking for one that is not installed returns <code>400</code>.</p>
+          <table class="params">
+            <thead><tr><th>language</th><th>code</th><th>Script</th><th>Numbers and English words</th></tr></thead>
+            <tbody>
+              <tr><td>telugu</td><td><code>te</code></td><td>Telugu</td><td>Read in Telugu</td></tr>
+              <tr><td>english</td><td><code>en</code></td><td>Latin</td><td>Read (dates, currency, units too)</td></tr>
+              <tr><td>hindi</td><td><code>hi</code></td><td>Devanagari</td><td rowspan="10">Skipped: write them out in words</td></tr>
+              <tr><td>marathi</td><td><code>mr</code></td><td>Devanagari*</td></tr>
+              <tr><td>bengali</td><td><code>bn</code></td><td>Bengali</td></tr>
+              <tr><td>assamese</td><td><code>as</code></td><td>Bengali*</td></tr>
+              <tr><td>punjabi</td><td><code>pa</code></td><td>Gurmukhi</td></tr>
+              <tr><td>gujarati</td><td><code>gu</code></td><td>Gujarati</td></tr>
+              <tr><td>odia</td><td><code>or</code></td><td>Odia</td></tr>
+              <tr><td>tamil</td><td><code>ta</code></td><td>Tamil</td></tr>
+              <tr><td>kannada</td><td><code>kn</code></td><td>Kannada</td></tr>
+              <tr><td>malayalam</td><td><code>ml</code></td><td>Malayalam</td></tr>
+            </tbody>
+          </table>
+          <p class="note">* Shares a script: detection picks Hindi for Devanagari and Bengali for Bengali script,
+            unless the text uses a letter only Marathi (ळ) or Assamese (ৰ, ৱ) has. For Marathi and Assamese,
+            send <code>language</code> or a voice id.</p>
+        </article>
+      </section>
+
+      <!-- =========================================================== errors -->
+      <section id="errors" class="doc-section">
+        <h2>Errors</h2>
+        <table class="params">
+          <thead><tr><th>Status</th><th>Meaning</th><th>What to do</th></tr></thead>
+          <tbody>
+            <tr><td><span class="status warn">400</span></td><td>Bad request: unknown voice, language not installed, value out of range, text too long, invalid folder</td><td>Fix the request; the message says what is wrong</td></tr>
+            <tr><td><span class="status warn">422</span></td><td>Pocket TTS: a field failed validation (missing <code>id</code>, empty text, bad format or rate)</td><td>Read <code>detail[].msg</code></td></tr>
+            <tr><td><span class="status err">500</span></td><td>Synthesis failed</td><td>Retry once; check the server logs</td></tr>
+            <tr><td><span class="status err">502</span> <span class="status err">504</span></td><td>The gateway could not reach the engine, or it took too long</td><td>Check the service is up (<code>/gen/health</code>, <code>/indic/health</code>)</td></tr>
+            <tr><td><span class="status err">503</span></td><td>Pocket TTS: all workers busy past the queue timeout. Indic TTS health: a model is not loaded</td><td>Wait <code>Retry-After</code> seconds (10) and retry</td></tr>
+          </tbody>
+        </table>
+        <div class="cards">
+          <div class="card">
+            <h3>Pocket TTS error body</h3>
+            <pre class="code"><code>{"detail": "Unknown voice 'bob'. Available voices: [...]"}
+
+{"detail": [{"type": "value_error", "loc": ["body"],
+             "msg": "Value error, sample_rate must be one of ..."}]}</code></pre>
+          </div>
+          <div class="card">
+            <h3>Indic TTS error body</h3>
+            <pre class="code"><code>{"error": "'pitch' must be between -12 and 12 semitones"}
+
+{"error": "language 'hindi' is not installed on this
+ server (available: telugu, english); ..."}</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================== files -->
+      <section id="files" class="doc-section">
+        <h2>Saved files</h2>
+        <p>Files written by <a href="#pocket-save">/gen/save</a> are served at <code>/output/&lt;folder_name&gt;/&lt;id&gt;.&lt;ext&gt;</code>
+          with long-lived cache headers (<code>Cache-Control: public, max-age=31536000, immutable</code>).
+          Because browsers and CDNs keep them for a year, give a changed clip a new <code>id</code> rather than saving over the old one.</p>
+        <pre class="code"><code>curl -O <span class="base"></span>/output/maths/unit1/lesson_01.mp3</code></pre>
+      </section>
+    </main>
+  </div>
+
+  <footer class="credits">
+    <p>Pocket TTS by <a href="https://huggingface.co/kyutai/pocket-tts">Kyutai</a>.
+      Indic TTS models by <a href="https://huggingface.co/sulabhkatiyar/indic-tiny-tts-telugu">Sulabh Katiyar</a>,
+      licensed <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p>
+  </footer>
+
+  <script src="docs.js" defer></script>
+</body>
+</html>

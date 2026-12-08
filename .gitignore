@@ -1,5 +1,13 @@
 .env
+.env.backup
 output/
 ./output/
 # Model weights are fetched locally (scripts/fetch_models.sh) and mounted, never committed
 models/
+# macOS
+.DS_Store
+# indian-tts local build artifacts (models come from ./models/indian-tts)
+indian-tts/tts-service/build/
+indian-tts/tts-service/lib/
+indian-tts/tts-service/models/
+__pycache__/

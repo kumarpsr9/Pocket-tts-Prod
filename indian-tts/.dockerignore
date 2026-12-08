@@ -1,0 +1,10 @@
+# Build context is ./indian-tts; keep host build output, models and non-runtime files out of the image.
+.env
+.vscode/
+tts-service/build/
+tts-service/lib/
+tts-service/models/
+tts-service/voices/
+tts-service/benchmarks/
+tts-service/*.png
+tts-service/BENCHMARK_REPORT.*
