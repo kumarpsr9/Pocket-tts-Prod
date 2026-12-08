@@ -26,3 +26,6 @@ torchaudio==2.10.0
 
 librosa==0.11.0
 soxr==1.0.0
+
+# Used by main.py to write the local model config
+pyyaml>=6.0

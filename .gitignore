@@ -1,3 +1,5 @@
 .env
 output/
 ./output/
+# Model weights are fetched locally (scripts/fetch_models.sh) and mounted, never committed
+models/

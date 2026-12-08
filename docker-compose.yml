@@ -1,3 +1,4 @@
+# All settings can be overridden in .env (see .env.example).
 services:
   pocket-tts:
     build:
@@ -6,18 +7,47 @@ services:
     container_name: pocket-tts
     tty: true
     volumes:
-        -  ${PWD}/output:/app/output
+      - ./models:/models:ro     # filled once by scripts/fetch_models.sh
+      - ./voices:/voices:ro     # voices: <name>.wav (cloning) or <name>.safetensors
+      - ./output:/app/output
     env_file:
-        - ./.env
+      - path: ./.env
+        required: false
+    environment:
+      HF_HUB_OFFLINE: "1"
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-8}
+      TORCH_THREADS: ${TORCH_THREADS:-1}
+      QUEUE_TIMEOUT_SECONDS: ${QUEUE_TIMEOUT_SECONDS:-300}
+      MAX_CONNECTIONS_PER_WORKER: ${MAX_CONNECTIONS_PER_WORKER:-}
+      USE_JEMALLOC: ${USE_JEMALLOC:-1}
+      DEFAULT_VOICE: ${DEFAULT_VOICE:-edtech}
+      PRELOAD_VOICES: ${PRELOAD_VOICES:-edtech,clone}
+      DEFAULT_FORMAT: ${DEFAULT_FORMAT:-mp3}
+      DEFAULT_SAMPLE_RATE: ${DEFAULT_SAMPLE_RATE:-24000}
+      MAX_TEXT_CHARS: ${MAX_TEXT_CHARS:-5000}
+      OUTPUT_GAIN: ${OUTPUT_GAIN:-2.0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    cpus: ${TTS_CPUS:-0}
+    mem_limit: ${TTS_MEMORY:-0}
     ports:
-        - 8000:8000
+      - 8000:8000
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: ${TTS_START_PERIOD:-180s}
+
   nginx:
     image: nginx:latest
     ports:
       - 8086:80
     restart: always
     tty: true
+    depends_on:
+      pocket-tts:
+        condition: service_healthy
     volumes:
-      - ${PWD}/nginx/conf.d:/etc/nginx/conf.d/
-      - ${PWD}/output:/usr/share/nginx/html/output
+      - ./nginx/conf.d:/etc/nginx/conf.d/:ro
+      - ./output:/usr/share/nginx/html/output:ro
