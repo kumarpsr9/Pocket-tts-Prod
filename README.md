@@ -6,9 +6,10 @@ Runs fully offline: models and voices are read from local folders, so no Hugging
 - **Voice cloning** from a short `.wav` sample (`voices/edtech.wav` is the default voice, `voices/clone.wav` is also included)
 - **Output formats**: MP3 (default), WAV, FLAC, Opus, raw PCM, G.711 μ-law / A-law, at 8–48 kHz
 - **CPU only**: no GPU needed. Scales with CPU cores (1 worker per core).
+- **Redis audio cache**: repeated texts (IVR prompts, greetings, lessons) are returned instantly instead of being generated again.
 
 ```
-client ──> nginx :8086 ──/gen/*────> pocket-tts API :8000  (FastAPI, N workers)
+client ──> nginx :8086 ──/gen/*────> pocket-tts API :8000  (FastAPI, N workers) ──> Redis (audio cache)
                         └─/output/*─> saved audio files (./output)
 ```
 
@@ -23,7 +24,7 @@ Base URL through nginx: `http://<server>:8086/gen`. The API also listens directl
 | `POST` | `/tts` | Generate speech and return the audio in the response (nothing stored) |
 | `POST` | `/save` | Generate speech, save to `output/<folder_name>/<id>.<ext>`, return its URL |
 | `GET` | `/voices` | Available voices, formats and sample rates |
-| `GET` | `/health` | `{"status":"ok","voice_cloning":true}` |
+| `GET` | `/health` | `{"status":"ok","voice_cloning":true,"cache":"ok"}` |
 
 ### Request fields (both endpoints)
 
@@ -35,6 +36,7 @@ Base URL through nginx: `http://<server>:8086/gen`. The API also listens directl
 | `format` | no | `mp3` | See [Output formats](#output-formats) |
 | `sample_rate` | no | `24000` | 8000, 16000, 22050, 24000, 44100, 48000 |
 | `folder_name` | `/save` only | | e.g. `announcements` or `course/unit1` (up to 5 levels) |
+| `cache` | no | `true` | Set `false` to skip the audio cache (for texts with personal data) |
 
 ### Examples
 
@@ -43,7 +45,8 @@ Base URL through nginx: `http://<server>:8086/gen`. The API also listens directl
 curl -X POST http://localhost:8086/gen/save -H 'Content-Type: application/json' \
   -d '{"id":"welcome_001","text":"Welcome to the course.","folder_name":"announcements"}'
 # {"status":"success","id":"welcome_001","voice":"edtech","format":"mp3","sample_rate":24000,
-#  "file_path":"output/announcements/welcome_001.mp3","url":"/output/announcements/welcome_001.mp3"}
+#  "file_path":"output/announcements/welcome_001.mp3","url":"/output/announcements/welcome_001.mp3",
+#  "cache":"MISS"}
 # Download: http://localhost:8086/output/announcements/welcome_001.mp3
 
 # Audio returned directly, telephony format (8 kHz A-law)
@@ -57,7 +60,7 @@ curl -X POST http://localhost:8086/gen/tts -H 'Content-Type: application/json' \
   -o bot_01.wav
 ```
 
-`/tts` responses include the headers `X-Audio-Format` and `X-Sample-Rate`. For raw formats the
+`/tts` responses include the headers `X-Audio-Format`, `X-Sample-Rate` and `X-Cache`. For raw formats the
 `Content-Type` also carries the rate, for example `audio/PCMA;rate=8000;channels=1`.
 
 Errors: `400` unknown voice, `422` invalid field (with the reason), `503` server busy (retry after `Retry-After` seconds), `500` generation failed.
@@ -92,6 +95,40 @@ the receiver must already know the rate. It is returned in `Content-Type`, `X-Sa
 
 Server-wide defaults can be changed with `DEFAULT_FORMAT` and `DEFAULT_SAMPLE_RATE` in `.env`, for example
 `DEFAULT_FORMAT=alaw` and `DEFAULT_SAMPLE_RATE=8000` for a telephony-only deployment. Requests can still override them.
+
+---
+
+## Audio cache (Redis)
+
+Generating audio takes seconds of CPU time; a cache hit takes about a millisecond. Every result is stored in Redis
+under a **SHA-256 checksum** of everything that affects the output:
+
+```
+key = SHA-256( text (normalized) + voice file checksum + format + sample_rate + gain + model + cache version )
+```
+
+- **Same text, same settings → HIT**, whatever the request `id`. Telecalling scripts and IVR prompts are generated once.
+- **Any change → MISS**: a different voice, format, rate or text gets its own entry. Replacing a voice file
+  (e.g. `voices/edtech.wav`) changes its checksum, so old audio for that voice is never served.
+- **No wrong audio, even on a collision**: the inputs are stored with the audio and compared on every hit.
+- **Bursts are generated once**: if many identical requests arrive together, one generates and the others wait for its result.
+- **Text normalization**: spaces are collapsed and Unicode is normalized before hashing. Case and punctuation are kept,
+  because they change how the speech sounds.
+- **Fail-safe**: if Redis is down, requests are generated normally (`X-Cache: BYPASS`) and Redis is retried after 30 s.
+
+Cache status is shown on every response: `X-Cache` header on `/tts`, `"cache"` field on `/save`:
+
+| Value | Meaning |
+|---|---|
+| `HIT` | Returned from the cache |
+| `MISS` | Generated now, then stored |
+| `BYPASS` | Cache not used (`"cache": false`, `CACHE_ENABLED=0`, or Redis unavailable) |
+
+**Privacy:** cached entries contain the text. Send `"cache": false` for texts with personal data (names, numbers,
+amounts). Entries expire after `CACHE_TTL_SECONDS` (7 days by default). Redis is not published on any host port.
+
+**Memory:** Redis keeps at most `REDIS_MAXMEMORY` and removes the least-recently-used entries beyond that.
+2 GB holds roughly 50,000 short MP3 clips. The cache is in memory only and starts empty after a Redis restart.
 
 ---
 
@@ -161,6 +198,11 @@ cp .env.example .env               # every setting is optional; edit what you ne
 | `MAX_TEXT_CHARS` | `5000` | Max text length per request |
 | `OUTPUT_GAIN` | `2.0` | `/save` volume: peak-normalized, then multiplied and clipped. Use `1.0` for no boost |
 | `LOG_LEVEL` | `INFO` | |
+| `CACHE_ENABLED` | `1` | Redis audio cache on/off |
+| `CACHE_TTL_SECONDS` | `604800` | Cache entry lifetime (7 days). `0` = keep until evicted |
+| `CACHE_MAX_ITEM_BYTES` | `10485760` | Results larger than this (10 MB) aren't cached |
+| `REDIS_MAXMEMORY` | `2gb` | Redis memory limit; least-recently-used audio is evicted beyond it |
+| `REDIS_URL` | `redis://redis:6379/0` | Use an external Redis instead of the bundled one |
 
 ### 4. Start
 
@@ -186,9 +228,10 @@ TTS_CPUS=31
 TTS_MEMORY=64g
 TTS_START_PERIOD=300s
 TORCH_THREADS=1
+REDIS_MAXMEMORY=8gb
 ```
 
-This gives 30 requests generating at once using about 33 GB RAM. Check the real core count first with
+This gives 30 requests generating at once using about 33 GB RAM, plus up to 8 GB of cached audio. Check the real core count first with
 `lscpu | grep -E "Core|Socket|Thread"`. If the 32 are 16 physical cores × 2 threads, use `WEB_CONCURRENCY=15`.
 Don't use `auto` on hyper-threaded servers, because it counts logical CPUs.
 
@@ -203,11 +246,13 @@ If a container stops with exit code `137` (`OOMKilled`), there are too many work
 Lower `WEB_CONCURRENCY` or give Docker Desktop more memory (Settings → Resources).
 
 **More capacity:** run the same stack on more servers behind a load balancer. Copy `models/` and `voices/` to each one.
+Point every server's `REDIS_URL` at one shared Redis so a text generated on one server is a cache hit on all of them.
 If clients download saved files, `./output` must be shared storage (NFS or similar), or upload files to object storage.
 
 ### Ports and security
 
 - `8086`: nginx (API under `/gen/`, saved files under `/output/`). Expose this one.
+- Redis: not published on the host; only the API container can reach it.
 - `8000`: the API directly. Firewall it, or remove the `ports:` entry for `pocket-tts` in `docker-compose.yml`, if clients should only go through nginx.
 - The API has no authentication. Put it on a private network or add auth at a gateway before exposing it to the internet.
 - Saved files are served with a 1-year cache header. Use a new `id` when the content changes, instead of overwriting.
@@ -226,6 +271,7 @@ voices/                   voice samples for cloning (mounted read-only)
 output/                   files written by /save (served by nginx)
 tts/Dockerfile            CPU-only image
 tts/app/main.py           FastAPI service
+tts/app/cache.py          Redis audio cache (SHA-256 keys)
 tts/app/entrypoint.sh     worker count / tuning from environment
 tts/app/pocket-tts/       upstream pocket-tts library (vendored, unmodified)
 ```

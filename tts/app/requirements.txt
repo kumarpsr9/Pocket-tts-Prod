@@ -29,3 +29,6 @@ soxr==1.0.0
 
 # Used by main.py to write the local model config
 pyyaml>=6.0
+
+# Redis audio cache client
+redis>=5.0,<8

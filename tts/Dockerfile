@@ -35,7 +35,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY app/pocket-tts /app/pocket-tts
 RUN pip install --no-cache-dir -e /app/pocket-tts
 
-COPY app/main.py app/entrypoint.sh /app/
+COPY app/main.py app/cache.py app/entrypoint.sh /app/
 
 EXPOSE 8000
 

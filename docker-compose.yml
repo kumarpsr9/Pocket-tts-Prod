@@ -27,10 +27,16 @@ services:
       MAX_TEXT_CHARS: ${MAX_TEXT_CHARS:-5000}
       OUTPUT_GAIN: ${OUTPUT_GAIN:-2.0}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      CACHE_ENABLED: ${CACHE_ENABLED:-1}
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-604800}
+      CACHE_MAX_ITEM_BYTES: ${CACHE_MAX_ITEM_BYTES:-10485760}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
     cpus: ${TTS_CPUS:-0}
     mem_limit: ${TTS_MEMORY:-0}
     ports:
       - 8000:8000
+    depends_on:
+      - redis          # the API keeps working (without cache) if Redis is down
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
@@ -38,6 +44,28 @@ services:
       timeout: 10s
       retries: 3
       start_period: ${TTS_START_PERIOD:-180s}
+
+  # Audio cache: in-memory only, least-recently-used entries are evicted at the limit.
+  # Not published on any host port: only reachable by the API on the compose network.
+  redis:
+    image: redis:7.4-alpine
+    container_name: pocket-tts-redis
+    command:
+      - redis-server
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-2gb}
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   nginx:
     image: nginx:latest

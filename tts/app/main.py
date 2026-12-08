@@ -26,6 +26,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 import pocket_tts
+from cache import CACHE_VERSION, cache, file_checksum, normalize_text
 from pocket_tts import TTSModel
 from pocket_tts.default_parameters import DEFAULT_VARIANT
 
@@ -71,6 +72,8 @@ FOLDER_RE = re.compile(r"^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+){0,4}$")
 tts_model: TTSModel | None = None
 VOICES: dict[str, Path] = {}  # name -> file (only files found at startup)
 VOICE_CACHE: dict[str, dict] = {}  # name -> encoded model state
+VOICE_CHECKSUMS: dict[str, str] = {}  # name -> SHA-256 of the voice file (audio-cache key)
+MODEL_ID = ""  # identifies the loaded weights in audio-cache keys
 # pocket-tts is not thread-safe and FastAPI runs sync endpoints on a thread pool, so
 # inference is serialized per worker; concurrency comes from uvicorn worker processes.
 MODEL_LOCK = threading.Lock()
@@ -135,8 +138,7 @@ def get_voice_state(name: str) -> dict:
     return VOICE_CACHE[name]
 
 
-def synthesize(voice: str, text: str) -> np.ndarray:
-    name = resolve_voice_name(voice)
+def synthesize(name: str, text: str) -> np.ndarray:
     if not MODEL_LOCK.acquire(timeout=QUEUE_TIMEOUT):
         raise HTTPException(
             status_code=503,
@@ -193,6 +195,29 @@ def encode_audio(audio: np.ndarray, fmt: str, sample_rate: int) -> bytes:
     return buf.getvalue()
 
 
+def produce(
+    voice_name: str, model_text: str, gain: float | None, fmt: str, sample_rate: int, use_cache: bool
+) -> tuple[bytes, str]:
+    """Return (encoded audio, cache status HIT/MISS/BYPASS) from Redis or by generating it."""
+
+    def generate() -> bytes:
+        audio = synthesize(voice_name, model_text)
+        if gain is not None:
+            audio = boost_volume(audio, gain)
+        return encode_audio(audio, fmt, sample_rate)
+
+    meta = {
+        "v": CACHE_VERSION,
+        "model": MODEL_ID,
+        "voice": VOICE_CHECKSUMS[voice_name],
+        "text": model_text,
+        "gain": gain,
+        "format": fmt,
+        "rate": sample_rate,
+    }
+    return cache.get_or_generate(meta, generate, use_cache)
+
+
 def content_type(fmt: str, sample_rate: int) -> str:
     ctype = OUTPUT_FORMATS[fmt][2]
     # Headerless formats need the rate in the type, the decoder can't read it from the data.
@@ -204,7 +229,7 @@ def content_type(fmt: str, sample_rate: int) -> str:
 # =====================================================
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global tts_model, VOICES
+    global tts_model, VOICES, VOICE_CHECKSUMS, MODEL_ID
 
     if DEFAULT_FORMAT not in OUTPUT_FORMATS:
         raise RuntimeError(f"DEFAULT_FORMAT '{DEFAULT_FORMAT}' invalid, use one of {list(OUTPUT_FORMATS)}")
@@ -228,6 +253,11 @@ async def lifespan(_: FastAPI):
     if DEFAULT_VOICE not in VOICES:
         raise RuntimeError(f"DEFAULT_VOICE '{DEFAULT_VOICE}' not found. Available: {sorted(VOICES)}")
 
+    # Audio-cache identity: replacing a voice file or the weights changes every key.
+    VOICE_CHECKSUMS = {name: file_checksum(path) for name, path in VOICES.items()}
+    weights = CLONE_WEIGHTS if CLONE_WEIGHTS.is_file() else BASE_WEIGHTS
+    MODEL_ID = f"{DEFAULT_VARIANT}:{weights.name}:{weights.stat().st_size}"
+
     with MODEL_LOCK, torch.no_grad():
         for name in PRELOAD_VOICES:
             if name in VOICES:
@@ -237,9 +267,10 @@ async def lifespan(_: FastAPI):
         tts_model.generate_audio(get_voice_state(DEFAULT_VOICE), "warmup")  # warm-up inference
 
     log.info(
-        "Pocket-TTS ready | pid=%d | torch threads=%d | voice cloning=%s | voices=%s | cached=%s",
+        "Pocket-TTS ready | pid=%d | torch threads=%d | voice cloning=%s | voices=%s | "
+        "preloaded=%s | audio cache=%s",
         os.getpid(), torch.get_num_threads(), tts_model.has_voice_cloning,
-        sorted(VOICES), sorted(VOICE_CACHE),
+        sorted(VOICES), sorted(VOICE_CACHE), cache.status(),
     )
     yield
 
@@ -275,6 +306,10 @@ class _BaseTTSRequest(BaseModel):
         description=f"Output sample rate in Hz, one of {SAMPLE_RATES}. Model native rate is 24000; "
         "use 8000 for telephony (mulaw/alaw), 16000 for voice bots / ASR.",
     )
+    cache: bool = Field(
+        default=True,
+        description="Use the Redis audio cache. Set false for texts with personal data.",
+    )
 
     @field_validator("id")
     @classmethod
@@ -286,7 +321,7 @@ class _BaseTTSRequest(BaseModel):
     @field_validator("text")
     @classmethod
     def _check_text(cls, v: str) -> str:
-        v = v.strip()
+        v = normalize_text(v)
         if not v:
             raise ValueError("Text cannot be empty")
         if len(v) > MAX_TEXT_CHARS:
@@ -329,6 +364,7 @@ def health():
     return {
         "status": "ok" if tts_model is not None else "loading",
         "voice_cloning": bool(tts_model and tts_model.has_voice_cloning),
+        "cache": cache.status(),
     }
 
 
@@ -347,16 +383,17 @@ def list_voices():
 @app.post("/tts")
 def generate_tts(req: TTSRequest):
     """Generate speech and return it in the requested format (nothing is stored on disk)."""
+    voice_name = resolve_voice_name(req.voice)
     try:
-        audio = synthesize(req.voice, f"...{req.text}...")
-        data = encode_audio(audio, req.format, req.sample_rate)
+        data, cache_status = produce(
+            voice_name, f"...{req.text}...", None, req.format, req.sample_rate, req.cache
+        )
     except HTTPException:
         raise
     except Exception:
         log.exception("TTS generation failed for id=%s", req.id)
         raise HTTPException(status_code=500, detail="TTS generation failed")
 
-    voice_name = resolve_voice_name(req.voice)
     ext = OUTPUT_FORMATS[req.format][3]
     return Response(
         content=data,
@@ -365,6 +402,7 @@ def generate_tts(req: TTSRequest):
             "Content-Disposition": f'attachment; filename="{req.id}_{voice_name}.{ext}"',
             "X-Sample-Rate": str(req.sample_rate),
             "X-Audio-Format": req.format,
+            "X-Cache": cache_status,
         },
     )
 
@@ -377,11 +415,12 @@ def generate_tts_and_save(req: TTSSaveRequest):
         raise HTTPException(status_code=400, detail="Invalid folder_name")
     ext = OUTPUT_FORMATS[req.format][3]
     out_path = save_dir / f"{req.id}.{ext}"
+    voice_name = resolve_voice_name(req.voice)
 
     try:
-        audio = synthesize(req.voice, f".{req.text}.")
-        audio = boost_volume(audio, OUTPUT_GAIN)
-        data = encode_audio(audio, req.format, req.sample_rate)
+        data, cache_status = produce(
+            voice_name, f".{req.text}.", OUTPUT_GAIN, req.format, req.sample_rate, req.cache
+        )
 
         save_dir.mkdir(parents=True, exist_ok=True)
         # Write to a temp file then rename, so nginx never serves a half-written file.
@@ -404,9 +443,10 @@ def generate_tts_and_save(req: TTSSaveRequest):
     return {
         "status": "success",
         "id": req.id,
-        "voice": resolve_voice_name(req.voice),
+        "voice": voice_name,
         "format": req.format,
         "sample_rate": req.sample_rate,
         "file_path": f"output/{rel}",
         "url": f"/output/{rel}",
+        "cache": cache_status,
     }
