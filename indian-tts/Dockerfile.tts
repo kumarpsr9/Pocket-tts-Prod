@@ -30,6 +30,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     cmake \
     ca-certificates \
+    libhiredis-dev \
+    libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
@@ -55,6 +57,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     libgomp1 \
     ca-certificates \
+    libhiredis1.1.0 \
+    libssl3t64 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

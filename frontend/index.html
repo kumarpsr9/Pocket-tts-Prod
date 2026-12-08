@@ -102,6 +102,36 @@
           <input type="checkbox" id="p-cache" checked>
           <span>Reuse cached audio <span class="help">Turn off for scripts with personal details.</span></span>
         </label>
+        <details class="upload field--wide" id="p-upload" hidden>
+          <summary>Add a voice</summary>
+          <form id="upload-form" class="upload__form" novalidate>
+            <p class="help upload__intro">Upload 5–30 seconds of one person speaking clearly, with no music or background
+              voices. WAV works best; FLAC, OGG and MP3 also work. The voice is ready as soon as it is saved.</p>
+            <div class="field">
+              <label for="u-name">Voice name</label>
+              <input id="u-name" name="name" type="text" required maxlength="64" autocomplete="off"
+                pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" placeholder="principal" aria-describedby="u-name-help">
+              <p class="help" id="u-name-help">Letters, digits, - and _.</p>
+            </div>
+            <div class="field">
+              <label for="u-file">Recording</label>
+              <input id="u-file" name="file" type="file" required accept=".wav,audio/wav,audio/x-wav,.flac,.ogg,.mp3,audio/*">
+            </div>
+            <div class="field" id="u-token-row" hidden>
+              <label for="u-token">Upload key</label>
+              <input id="u-token" type="password" autocomplete="off" aria-describedby="u-token-help">
+              <p class="help" id="u-token-help">This server needs a key to add voices.</p>
+            </div>
+            <label class="check field--wide">
+              <input type="checkbox" id="u-overwrite" name="overwrite">
+              <span>Replace a voice with the same name</span>
+            </label>
+            <div class="upload__actions field--wide">
+              <button type="submit" class="upload__submit" id="u-submit">Upload voice</button>
+              <p class="upload__status" id="u-status" role="status" aria-live="polite"></p>
+            </div>
+          </form>
+        </details>
       </div>
 
       <!-- Indic TTS options -->

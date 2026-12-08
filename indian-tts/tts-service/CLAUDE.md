@@ -29,6 +29,8 @@ There is no test suite and no linter config. To check a change, build it, then s
 
 **Voice ids:** `/v1/synthesize` always reduces `voice` to `female`/`male` (the model config keys), so `indic-te-male` works with an explicit `language` too (it used to fall back to female).
 
+**Audio cache:** `include/audio_cache.hpp` / `src/audio_cache.cpp` (linked into `tts_server` only; needs `libhiredis-dev` and `libssl-dev`) port the root `tts/app/cache.py`: SHA-256 key over a meta JSON (`kVersion`, model-file fingerprint, effective config, op, text, language, voice, speed/pitch/gain/seed), meta compared on hit, `X-Normalized-Text` stored with the audio, single-flight `SET NX` lock, fail-open with 30 s back-off, one hiredis connection per server thread. Request field `cache: false` bypasses it; responses carry `X-Cache`. When adding a request field or config key that changes the audio, add it to `cache_meta`/`config_id` in `main.cpp`; when the DSP/normalizer output changes, bump `AudioCache::kVersion`.
+
 **Consumers:** the root `frontend/` web console and API clients call it through nginx at `/indic/` (prefix stripped). Keep `POST /v1/synthesize` and `/v1/audio/speech` request/response contracts stable; the developer reference is `frontend/docs.html`.
 
 ## Architecture

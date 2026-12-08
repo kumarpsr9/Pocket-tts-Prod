@@ -11,7 +11,7 @@ services:
     tty: true
     volumes:
       - ./models:/models:ro     # filled once by scripts/fetch_models.sh
-      - ./voices:/voices:ro     # voices: <name>.wav (cloning) or <name>.safetensors
+      - ./voices:/voices        # voices: <name>.wav (cloning) or <name>.safetensors; writable for POST /gen/voices
       - ./output:/app/output
     env_file:                 # one .env for the whole stack; this service reads the "Pocket TTS" keys
       - path: ./.env
@@ -46,6 +46,8 @@ services:
         required: false
     volumes:
       - ./models/indian-tts:/app/models:ro
+    depends_on:
+      - redis          # audio cache; synthesis keeps working (without cache) if Redis is down
     ports:
       - ${INDIC_HOST_PORT:-8001}:8000
     cpus: ${INDIC_CPUS:-0}

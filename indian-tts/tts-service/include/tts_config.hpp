@@ -73,6 +73,12 @@ struct TTSConfig {
     std::string playground_base_url = "/playground";
     std::string playground_dir = "web";
 
+    // Redis audio cache (same semantics as Pocket TTS's CACHE_* settings).
+    bool cache_enabled = true;
+    std::string redis_url = "redis://redis:6379/0";
+    long cache_ttl_seconds = 604800;        // 7 days; 0 = until evicted
+    long cache_max_item_bytes = 10485760;   // larger clips are not cached
+
     // "hindi, Tamil" -> {"telugu", "english", "hindi", "tamil"}; "all" = every known language.
     void set_languages(const std::string& csv) {
         languages = {"telugu", "english"};
@@ -160,6 +166,10 @@ struct TTSConfig {
                 else if (key == "ORT_INTRA_OP_THREADS" && !val.empty()) cfg.ort_intra_op_threads = std::stoi(val);
                 else if (key == "PLAYGROUND_BASE_URL") cfg.playground_base_url = val; // empty disables
                 else if (key == "PLAYGROUND_DIR" && !val.empty()) cfg.playground_dir = val;
+                else if (key == "CACHE_ENABLED" && !val.empty()) cfg.cache_enabled = parse_bool(val);
+                else if (key == "REDIS_URL" && !val.empty()) cfg.redis_url = val;
+                else if (key == "CACHE_TTL_SECONDS" && !val.empty()) cfg.cache_ttl_seconds = std::stol(val);
+                else if (key == "CACHE_MAX_ITEM_BYTES" && !val.empty()) cfg.cache_max_item_bytes = std::stol(val);
             }
         }
 
@@ -190,6 +200,10 @@ struct TTSConfig {
         if (const char* v = env_var("ORT_INTRA_OP_THREADS")) cfg.ort_intra_op_threads = std::stoi(v);
         if (const char* v = env_var("PLAYGROUND_BASE_URL")) cfg.playground_base_url = v;
         if (const char* v = env_var("PLAYGROUND_DIR")) cfg.playground_dir = v;
+        if (const char* v = env_var("CACHE_ENABLED"); v && *v) cfg.cache_enabled = parse_bool(v);
+        if (const char* v = env_var("REDIS_URL"); v && *v) cfg.redis_url = v;
+        if (const char* v = env_var("CACHE_TTL_SECONDS"); v && *v) cfg.cache_ttl_seconds = std::stol(v);
+        if (const char* v = env_var("CACHE_MAX_ITEM_BYTES"); v && *v) cfg.cache_max_item_bytes = std::stol(v);
 
         return cfg;
     }

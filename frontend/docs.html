@@ -35,6 +35,7 @@
             <li><a href="#pocket-tts"><span class="m m--post">POST</span> /gen/tts</a></li>
             <li><a href="#pocket-save"><span class="m m--post">POST</span> /gen/save</a></li>
             <li><a href="#pocket-voices"><span class="m m--get">GET</span> /gen/voices</a></li>
+            <li><a href="#pocket-upload"><span class="m m--post">POST</span> /gen/voices</a></li>
             <li><a href="#pocket-health"><span class="m m--get">GET</span> /gen/health</a></li>
             <li><a href="#pocket-formats">Formats and rates</a></li>
           </ol>
@@ -65,7 +66,7 @@
         <div class="cards">
           <div class="card">
             <h3>Pocket TTS <span class="path">/gen/</span></h3>
-            <p>English speech with cloned voices (<code>edtech</code>, <code>clone</code>) and built-in voices.
+            <p>English speech with cloned voices (<code>edtech</code>, <code>clone</code>, or your own uploaded recording) and built-in voices.
               Seven output formats from MP3 to 8 kHz telephony, an audio cache, and files saved on the server.</p>
           </div>
           <div class="card">
@@ -76,10 +77,12 @@
         </div>
 
         <ul class="facts">
-          <li><strong>Requests</strong> are JSON: send <code>Content-Type: application/json</code>, UTF-8 text.</li>
-          <li><strong>No authentication</strong> is built in. Put the gateway behind your own firewall, VPN or auth proxy before exposing it.</li>
+          <li><strong>Requests</strong> are JSON: send <code>Content-Type: application/json</code>, UTF-8 text.
+            The one exception is <a href="#pocket-upload">voice upload</a>, which is a <code>multipart/form-data</code> file upload.</li>
+          <li><strong>No authentication</strong> is built in, except an optional token for <a href="#pocket-upload">voice upload</a>
+            (<code>VOICE_UPLOAD_TOKEN</code>). Put the gateway behind your own firewall, VPN or auth proxy before exposing it.</li>
           <li><strong>Timeouts:</strong> the gateway waits up to 600 s for Pocket TTS and 300 s for Indic TTS. Long scripts take time; split them by paragraph for faster first audio.</li>
-          <li><strong>Text limits:</strong> 5000 characters per request on both engines (configurable: <code>MAX_TEXT_CHARS</code>, <code>INDIC_MAX_TEXT_CHARS</code>). Request bodies are limited to 1 MB.</li>
+          <li><strong>Text limits:</strong> 5000 characters per request on both engines (configurable: <code>MAX_TEXT_CHARS</code>, <code>INDIC_MAX_TEXT_CHARS</code>). Request bodies are limited to 1 MB (voice uploads: 20 MB).</li>
           <li><strong>Deterministic:</strong> the same text and settings give the same audio, so responses can be cached by your app.</li>
         </ul>
       </section>
@@ -213,10 +216,107 @@ print(r.headers["X-Cache"])</code></pre>
   "default_format": "mp3",
   "sample_rates": [8000, 16000, 22050, 24000, 44100, 48000],
   "default_sample_rate": 24000,
-  "max_text_chars": 5000
+  "max_text_chars": 5000,
+  "upload": {"enabled": true, "token_required": false, "max_mb": 20, "min_seconds": 3, "max_seconds": 30}
 }</code></pre>
           <p><code>edtech</code> and <code>clone</code> are cloned from recordings in the server's <code>voices/</code> folder;
-            the others are built in. Adding a recording there (and restarting) adds a voice.</p>
+            the others are built in. <a href="#pocket-upload">Uploading a recording</a>, or copying one into that folder, adds a voice
+            without a restart. <code>upload</code> tells a client whether uploads are allowed, whether they need a token, and the limits.</p>
+        </article>
+
+        <!-- POST /gen/voices -->
+        <article id="pocket-upload" class="endpoint">
+          <h3><span class="m m--post">POST</span> <span class="ep">/gen/voices</span></h3>
+          <p>Add a cloned voice from a recording. The file is converted to 16-bit mono WAV at 24 kHz and saved on the server
+            as <code>voices/&lt;name&gt;.wav</code>. The new voice can be used in <a href="#pocket-tts">/gen/tts</a> and
+            <a href="#pocket-save">/gen/save</a> straight away; no restart is needed.</p>
+          <p class="note">For a good clone: 5–30 seconds of one person speaking naturally, in a quiet room, with no music or
+            background voices. Longer recordings are trimmed to the first 30 s (<code>VOICE_MAX_SECONDS</code>). Needs the
+            voice-cloning model: <a href="#pocket-health">/gen/health</a> shows <code>"voice_cloning": true</code>.</p>
+
+          <h4>Request body <span class="path">multipart/form-data</span></h4>
+          <table class="params">
+            <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><code>name</code> <span class="req">required</span></td><td>string</td>
+                <td>The voice name to use in requests. Letters, digits, <code>_ -</code>, max 64, starting with a letter or digit.</td></tr>
+              <tr><td><code>file</code> <span class="req">required</span></td><td>file</td>
+                <td>The recording: WAV (any rate, bit depth or channel count). FLAC, OGG and MP3 are accepted too.
+                  At least 3 s (<code>VOICE_MIN_SECONDS</code>), at most 20 MB (<code>VOICE_UPLOAD_MAX_MB</code>).</td></tr>
+              <tr><td><code>overwrite</code></td><td>boolean</td>
+                <td><code>true</code> replaces an existing voice with this name, including a built-in one. Default <code>false</code>: the request fails with <code>409</code>.</td></tr>
+            </tbody>
+          </table>
+
+          <h4>Headers</h4>
+          <table class="params">
+            <tbody>
+              <tr><td><code>Authorization</code></td><td><code>Bearer &lt;token&gt;</code>, only when the server sets <code>VOICE_UPLOAD_TOKEN</code>.
+                <code>X-Upload-Token: &lt;token&gt;</code> also works.</td></tr>
+            </tbody>
+          </table>
+
+          <h4>Example</h4>
+          <pre class="code"><code>curl -X POST <span class="base"></span>/gen/voices \
+  -F name=principal \
+  -F file=@principal.wav</code></pre>
+
+          <h4>Response <span class="status ok">201</span></h4>
+          <pre class="code"><code>{
+  "status": "success",
+  "voice": "principal",
+  "file": "voices/principal.wav",
+  "duration_seconds": 12.4,
+  "trimmed": false,
+  "sample_rate": 24000,
+  "replaced": false,
+  "checksum": "9f2c…"
+}</code></pre>
+          <p>Then use it like any other voice:</p>
+          <pre class="code"><code>curl -X POST <span class="base"></span>/gen/tts \
+  -H 'Content-Type: application/json' \
+  -d '{"id": "assembly_01", "text": "Good morning, students.", "voice": "principal"}' \
+  -o assembly_01.mp3</code></pre>
+
+          <h4>Errors</h4>
+          <table class="params">
+            <tbody>
+              <tr><td><span class="status warn">400</span></td><td>Invalid <code>name</code>; not a readable audio file; silent; shorter than the minimum; voice cloning not installed</td></tr>
+              <tr><td><span class="status warn">401</span></td><td>Missing or wrong token</td></tr>
+              <tr><td><span class="status warn">403</span></td><td>Uploads are turned off (<code>VOICE_UPLOAD_ENABLED=0</code>)</td></tr>
+              <tr><td><span class="status warn">409</span></td><td>A voice with this name exists; send <code>overwrite=true</code> to replace it</td></tr>
+              <tr><td><span class="status warn">413</span></td><td>File too large</td></tr>
+            </tbody>
+          </table>
+          <p class="note">Replacing a voice changes its checksum, so cached audio made with the old recording is never served again.</p>
+
+          <details class="more">
+            <summary>JavaScript (browser file input)</summary>
+            <pre class="code"><code>const form = new FormData();
+form.append("name", "principal");
+form.append("file", document.querySelector("input[type=file]").files[0]);
+// form.append("overwrite", "true");
+const res = await fetch("<span class="base"></span>/gen/voices", {
+  method: "POST",
+  body: form,                       // do not set Content-Type: the browser adds the boundary
+  // headers: { Authorization: "Bearer " + token },
+});
+if (!res.ok) throw new Error((await res.json()).detail);
+console.log((await res.json()).voice);</code></pre>
+          </details>
+          <details class="more">
+            <summary>Python (requests)</summary>
+            <pre class="code"><code>import requests
+
+with open("principal.wav", "rb") as f:
+    r = requests.post("<span class="base"></span>/gen/voices",
+                      data={"name": "principal", "overwrite": "false"},
+                      files={"file": ("principal.wav", f, "audio/wav")},
+                      # headers={"Authorization": "Bearer " + token},
+                      timeout=120)
+r.raise_for_status()
+print(r.json())</code></pre>
+          </details>
         </article>
 
         <!-- /gen/health -->
@@ -281,6 +381,8 @@ print(r.headers["X-Cache"])</code></pre>
                 <td>Volume boost in dB, −20 to 20, through a limiter so it never clips. +3 to +6 works best. Default: server setting.</td></tr>
               <tr><td><code>seed</code></td><td>integer</td>
                 <td>0–4294967295. Same seed, same audio; change it for a slightly different reading. Default 42.</td></tr>
+              <tr><td><code>cache</code></td><td>boolean</td>
+                <td>Reuse audio from the cache for identical requests. Default <code>true</code>. Send <code>false</code> for text with personal details.</td></tr>
             </tbody>
           </table>
 
@@ -292,7 +394,8 @@ print(r.headers["X-Cache"])</code></pre>
 
           <h4>Response <span class="status ok">200</span></h4>
           <p><code>audio/wav</code> bytes, and the header <code>X-Normalized-Text</code>: the exact text the model read,
-            percent-encoded UTF-8. It shows how numbers and English words were read, and anything that was skipped.</p>
+            percent-encoded UTF-8. It shows how numbers and English words were read, and anything that was skipped.
+            <code>X-Cache</code>: <code>HIT</code> (from cache), <code>MISS</code> (synthesised and cached) or <code>BYPASS</code> (cache off or unavailable).</p>
           <pre class="code"><code>X-Normalized-Text: %E0%B0%AE%E0%B1%80%20...   →  decodeURIComponent() → "మీ పరీక్ష ఫలితాలు ..."</code></pre>
 
           <details class="more">
@@ -333,6 +436,7 @@ print(unquote(r.headers["X-Normalized-Text"]))</code></pre>
                 <td>Picks the language: a name, code or model id such as <code>indic-tiny-tts-telugu</code>. Omit to use the voice id or detect from the script.</td></tr>
               <tr><td><code>voice</code></td><td>string</td><td><code>female</code>, <code>male</code> or a voice id like <code>indic-te-male</code>.</td></tr>
               <tr><td><code>speed</code>, <code>pitch</code>, <code>gain_db</code></td><td>number</td><td>As in <a href="#indic-synthesize">/v1/synthesize</a>.</td></tr>
+              <tr><td><code>cache</code></td><td>boolean</td><td>As in <a href="#indic-synthesize">/v1/synthesize</a>. The response has the same <code>X-Cache</code> header.</td></tr>
             </tbody>
           </table>
           <p class="note">Always returns WAV: <code>response_format</code> is ignored. <code>seed</code> is not supported here; use /v1/synthesize.</p>
@@ -352,7 +456,7 @@ print(unquote(r.headers["X-Normalized-Text"]))</code></pre>
             <tbody>
               <tr><td><code>text</code> <span class="req">required</span></td><td>string</td><td>Mixed Telugu, English and numbers.</td></tr>
               <tr><td><code>text_only</code></td><td>boolean</td><td><code>true</code>: return the converted text as JSON, no audio. Default <code>false</code> (returns WAV).</td></tr>
-              <tr><td><code>voice</code>, <code>speed</code>, <code>pitch</code>, <code>gain_db</code>, <code>seed</code></td><td></td><td>As in /v1/synthesize, when audio is returned.</td></tr>
+              <tr><td><code>voice</code>, <code>speed</code>, <code>pitch</code>, <code>gain_db</code>, <code>seed</code>, <code>cache</code></td><td></td><td>As in /v1/synthesize, when audio is returned.</td></tr>
             </tbody>
           </table>
           <pre class="code"><code>curl -X POST <span class="base"></span>/indic/v1/normalize/telugu \
@@ -397,8 +501,9 @@ print(unquote(r.headers["X-Normalized-Text"]))</code></pre>
   "telugu_speed_default": 1.1, "english_speed_default": 1.0, "other_speed_default": 1.0,
   "english_pitch_default": 0.0, "telugu_pitch_default": 0.0,
   "output_gain_db_default": 4.0, "max_text_chars": 5000,
-  "sample_rate": 24000, "backend": "onnx-cpp20", "device": "cpu"
+  "sample_rate": 24000, "backend": "onnx-cpp20", "device": "cpu", "cache": "ok"
 }</code></pre>
+          <p><code>cache</code>: <code>ok</code>, <code>down</code> (Redis unreachable; audio is still synthesised) or <code>disabled</code>.</p>
         </article>
 
         <!-- languages -->
@@ -436,7 +541,10 @@ print(unquote(r.headers["X-Normalized-Text"]))</code></pre>
         <table class="params">
           <thead><tr><th>Status</th><th>Meaning</th><th>What to do</th></tr></thead>
           <tbody>
-            <tr><td><span class="status warn">400</span></td><td>Bad request: unknown voice, language not installed, value out of range, text too long, invalid folder</td><td>Fix the request; the message says what is wrong</td></tr>
+            <tr><td><span class="status warn">400</span></td><td>Bad request: unknown voice, language not installed, value out of range, text too long, invalid folder, unusable voice recording</td><td>Fix the request; the message says what is wrong</td></tr>
+            <tr><td><span class="status warn">401</span> <span class="status warn">403</span></td><td>Voice upload: wrong or missing token, or uploads turned off</td><td>Send <code>Authorization: Bearer &lt;token&gt;</code>; ask the server admin</td></tr>
+            <tr><td><span class="status warn">409</span></td><td>Voice upload: the name is taken</td><td>Pick another name or send <code>overwrite=true</code></td></tr>
+            <tr><td><span class="status warn">413</span></td><td>Request body too large (1 MB; voice uploads 20 MB)</td><td>Shorten the text or the recording</td></tr>
             <tr><td><span class="status warn">422</span></td><td>Pocket TTS: a field failed validation (missing <code>id</code>, empty text, bad format or rate)</td><td>Read <code>detail[].msg</code></td></tr>
             <tr><td><span class="status err">500</span></td><td>Synthesis failed</td><td>Retry once; check the server logs</td></tr>
             <tr><td><span class="status err">502</span> <span class="status err">504</span></td><td>The gateway could not reach the engine, or it took too long</td><td>Check the service is up (<code>/gen/health</code>, <code>/indic/health</code>)</td></tr>

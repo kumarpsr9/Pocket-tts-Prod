@@ -15,13 +15,34 @@ const SAMPLES = {
     "Hello, this is a reminder that your fee payment is due on the fifteenth of this month.",
     "Thank you for calling. Please hold while we connect you to the next available counsellor.",
   ],
-  indic: [
-    "నమస్కారం, మీరు ఎలా ఉన్నారు?",
-    "మీ పరీక్ష ఫలితాలు రేపు విడుదల అవుతాయి.",
-    "మీ fee ₹2500 ఈ నెల 15 లోపు చెల్లించండి.",
-    "Your admission is confirmed. Classes begin on Monday at 9 AM.",
-  ],
+  // Indic samples per language (keys match INDIC_LABELS). With "Detect from the script" the
+  // first sample of every language is shown; with a language selected, all of its samples.
+  indic: {
+    telugu: [
+      "నమస్కారం, మీరు ఎలా ఉన్నారు?",
+      "రేపు ఉదయం పది గంటలకు తల్లిదండ్రుల సమావేశం జరుగుతుంది.",
+      "మీ fee ₹2500 ఈ నెల 15 లోపు చెల్లించండి.",
+    ],
+    english: ["Your admission is confirmed. Classes begin on Monday at 9 AM."],
+    hindi: ["नमस्ते, कल सुबह दस बजे अभिभावक-शिक्षक बैठक होगी।"],
+    marathi: ["नमस्कार, उद्या सकाळी दहा वाजता पालक सभा होईल."],
+    bengali: ["নমস্কার, আগামীকাল সকাল দশটায় অভিভাবক সভা অনুষ্ঠিত হবে।"],
+    assamese: ["নমস্কাৰ, কাইলৈ পুৱা দহ বজাত অভিভাৱক সভা অনুষ্ঠিত হ'ব।"],
+    punjabi: ["ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਕੱਲ੍ਹ ਸਵੇਰੇ ਦਸ ਵਜੇ ਮਾਪਿਆਂ ਦੀ ਮੀਟਿੰਗ ਹੋਵੇਗੀ।"],
+    gujarati: ["નમસ્તે, આવતીકાલે સવારે દસ વાગ્યે વાલી સભા યોજાશે."],
+    odia: ["ନମସ୍କାର, ଆସନ୍ତାକାଲି ସକାଳ ଦଶଟାରେ ଅଭିଭାବକ ବୈଠକ ହେବ।"],
+    tamil: ["வணக்கம், நாளை காலை பத்து மணிக்கு பெற்றோர் கூட்டம் நடைபெறும்."],
+    kannada: ["ನಮಸ್ಕಾರ, ನಾಳೆ ಬೆಳಿಗ್ಗೆ ಹತ್ತು ಗಂಟೆಗೆ ಪೋಷಕರ ಸಭೆ ನಡೆಯಲಿದೆ."],
+    malayalam: ["നമസ്കാരം, നാളെ രാവിലെ പത്ത് മണിക്ക് രക്ഷാകർതൃ യോഗം നടക്കും."],
+  },
 };
+
+function currentSamples() {
+  if (state.engine === "pocket") return SAMPLES.pocket;
+  const lang = $("#i-lang").value;
+  if (lang && SAMPLES.indic[lang]) return SAMPLES.indic[lang];
+  return Object.values(SAMPLES.indic).map((list) => list[0]);
+}
 
 const RAW_FORMATS = new Set(["pcm", "mulaw", "alaw"]);
 const OPUS_RATES = new Set(["8000", "16000", "24000", "48000"]);
@@ -61,7 +82,7 @@ document.querySelector(".engines").addEventListener("keydown", (e) => {
 function renderSamples() {
   const box = $("#samples");
   box.replaceChildren();
-  for (const text of SAMPLES[state.engine]) {
+  for (const text of currentSamples()) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "sample";
@@ -107,8 +128,9 @@ async function probe(name, url, describe) {
   }
 }
 
-async function loadPocketVoices() {
+async function loadPocketVoices(select) {
   const sel = $("#p-voice");
+  const keep = select || sel.value;
   try {
     const res = await fetch(`${API.pocket}/voices`, { cache: "no-store" });
     if (!res.ok) throw new Error();
@@ -118,9 +140,14 @@ async function loadPocketVoices() {
       const o = document.createElement("option");
       o.value = v;
       o.textContent = v === j.default ? `${v} (default)` : v;
-      o.selected = v === j.default;
+      o.selected = keep ? v === keep : v === j.default;
       sel.append(o);
     }
+    if (!sel.value) sel.value = j.default;
+    const up = j.upload || {};
+    $("#p-upload").hidden = !up.enabled;
+    $("#u-token-row").hidden = !up.token_required;
+    state.upload = up;
     if (j.default_format) $("#p-format").value = j.default_format;
     if (j.default_sample_rate) $("#p-rate").value = String(j.default_sample_rate);
     if (j.max_text_chars) state.maxChars = j.max_text_chars;
@@ -199,7 +226,7 @@ $("#p-format").addEventListener("change", () => { syncPocketOptions(); updateCur
 for (const r of document.querySelectorAll('input[name="p-mode"]')) r.addEventListener("change", () => { syncPocketOptions(); updateCurl(); });
 for (const id of ["#p-voice", "#p-rate", "#p-cache", "#p-folder", "#i-seed"]) $(id).addEventListener("input", updateCurl);
 for (const r of document.querySelectorAll('input[name="i-voice"]')) r.addEventListener("change", updateCurl);
-$("#i-lang").addEventListener("change", () => { syncIndicOptions(); updateCurl(); });
+$("#i-lang").addEventListener("change", () => { syncIndicOptions(); renderSamples(); updateCurl(); });
 $("#i-speed").addEventListener("input", () => { state.speedTouched = true; syncIndicOptions(); updateCurl(); });
 $("#i-speed-reset").addEventListener("click", () => { state.speedTouched = false; syncIndicOptions(); updateCurl(); });
 $("#i-pitch").addEventListener("input", () => { state.pitchTouched = true; syncIndicOptions(); updateCurl(); });
@@ -525,6 +552,62 @@ $("#clear").addEventListener("click", () => {
   $("#takes").replaceChildren();
   $("#empty").hidden = false;
   $("#clear").hidden = true;
+});
+
+// ---------------------------------------------------------------- voice upload (Pocket TTS)
+function uploadStatus(msg, kind = "") {
+  const el = $("#u-status");
+  el.textContent = msg;
+  el.dataset.kind = kind;
+}
+
+$("#upload-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("#u-submit");
+  if (btn.getAttribute("aria-busy") === "true") return;
+  const name = $("#u-name").value.trim();
+  const file = $("#u-file").files[0];
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
+    uploadStatus("Give the voice a name: letters, digits, - and _.", "error");
+    $("#u-name").focus();
+    return;
+  }
+  if (!file) {
+    uploadStatus("Choose a recording to upload.", "error");
+    $("#u-file").focus();
+    return;
+  }
+  const maxMb = (state.upload && state.upload.max_mb) || 20;
+  if (file.size > maxMb * 1024 * 1024) {
+    uploadStatus(`The file is larger than ${maxMb} MB.`, "error");
+    return;
+  }
+  const form = new FormData();
+  form.append("name", name);
+  form.append("file", file);
+  form.append("overwrite", $("#u-overwrite").checked ? "true" : "false");
+  const headers = {};
+  const token = $("#u-token").value.trim();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  btn.setAttribute("aria-busy", "true");
+  uploadStatus("Uploading…");
+  try {
+    const res = await fetch(`${API.pocket}/voices`, { method: "POST", body: form, headers });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const detail = Array.isArray(j.detail) ? j.detail.map((d) => d.msg).join("; ") : j.detail;
+      throw new Error(detail || (res.status === 413 ? "The file is too large." : `Upload failed (${res.status}).`));
+    }
+    const secs = Number(j.duration_seconds).toFixed(1);
+    uploadStatus(`Voice “${j.voice}” ${j.replaced ? "replaced" : "added"} (${secs} s${j.trimmed ? ", trimmed" : ""}). It is now selected.`);
+    $("#upload-form").reset();
+    await loadPocketVoices(j.voice);
+  } catch (err) {
+    uploadStatus(err.message || "Upload failed.", "error");
+  } finally {
+    btn.removeAttribute("aria-busy");
+  }
 });
 
 // ---------------------------------------------------------------- start

@@ -192,7 +192,7 @@ a { color: var(--ink); text-underline-offset: 0.2em; }
 .script__count { font-size: var(--t-small); color: var(--ink-faint); }
 .script__count[data-over] { color: var(--madder); font-weight: 600; }
 
-textarea, input[type="text"], input[type="number"], select {
+textarea, input[type="text"], input[type="number"], input[type="password"], select {
   font: inherit;
   color: var(--ink);
   background: var(--surface);
@@ -346,6 +346,34 @@ kbd {
   white-space: pre;
 }
 .request .link { position: absolute; right: 0; top: 0.8rem; }
+
+/* voice upload (Pocket TTS) */
+.upload { border-top: 1px solid var(--rule); padding-top: 0.9rem; }
+.upload summary { cursor: pointer; font-weight: 600; }
+.upload__form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem 1.25rem;
+  margin-top: 0.75rem;
+}
+.upload__intro { grid-column: 1 / -1; margin: 0; }
+.upload input[type="file"] { font: inherit; font-size: var(--t-small); max-width: 100%; padding-top: 0.4rem; }
+.upload__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.upload__submit {
+  appearance: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  background: none;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  padding: 0.45rem 1.1rem;
+  cursor: pointer;
+}
+.upload__submit:hover { background: var(--paper); }
+.upload__submit[aria-busy="true"] { color: var(--ink-soft); border-color: var(--rule); cursor: progress; }
+.upload__status { margin: 0; font-size: var(--t-small); color: var(--ink-soft); }
+.upload__status[data-kind="error"] { color: var(--madder); font-weight: 500; }
 
 /* ------------------------------------------------------------------ takes */
 .takes__head {

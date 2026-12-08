@@ -1,11 +1,13 @@
 #include "tts_config.hpp"
 #include "tts_engine.hpp"
+#include "audio_cache.hpp"
 #include "httplib.h"
 #include "json.hpp"
 #include <iostream>
 #include <string>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -82,6 +84,33 @@ std::string percent_encode(const std::string& s) {
     return out;
 }
 
+// Absent/null -> true. false skips the Redis audio cache (texts with personal data).
+bool parse_cache(const json& body) {
+    if (!body.contains("cache") || body["cache"].is_null()) return true;
+    if (!body["cache"].is_boolean()) throw BadRequest("'cache' must be true or false");
+    return body["cache"].get<bool>();
+}
+
+// Identifies the loaded models and the Telugu lexicon in audio-cache keys: replacing any model
+// file changes every key, so the cache never returns audio from an older model.
+std::string model_fingerprint(const tts::TTSConfig& c) {
+    std::string acc;
+    for (const auto& lang : c.languages) {
+        const std::string dir = lang == "telugu" ? c.telugu_model_path
+                              : lang == "english" ? c.english_model_path
+                              : (std::filesystem::path(c.models_root) / lang).string();
+        acc += lang;
+        for (const char* f : {"config.json", "onnx/text_encoder.onnx", "onnx/flow_decoder.onnx", "onnx/vocoder.onnx"})
+            acc += ":" + tts::AudioCache::file_sha256(dir + "/" + f);
+        acc += ";";
+    }
+    acc += "lexicon:" + tts::AudioCache::file_sha256(c.telugu_lexicon_path);
+    return tts::AudioCache::sha256_hex(acc);
+}
+
+template <typename T>
+json opt_json(const std::optional<T>& o) { return o ? json(*o) : json(nullptr); }
+
 void send_error(httplib::Response& res, int status, const std::string& msg) {
     res.status = status;
     res.set_content(json{{"error", msg}}.dump(), "application/json");
@@ -117,6 +146,30 @@ int main(int argc, char* argv[]) {
         std::cout << "[+] All TTS models loaded successfully in ONNX Runtime!\n";
     }
 
+    // Redis audio cache: everything that changes the output bytes goes into the key.
+    tts::AudioCache audio_cache({config.cache_enabled, config.redis_url, config.cache_ttl_seconds,
+                                 config.cache_max_item_bytes});
+    const std::string model_id = config.cache_enabled ? model_fingerprint(config) : "";
+    const json config_id = {
+        {"sample_rate", config.sample_rate},
+        {"speed", {config.telugu_default_speed, config.english_default_speed, config.other_default_speed}},
+        {"pitch", {config.telugu_pitch_semitones, config.english_pitch_semitones}},
+        {"temperature", {config.telugu_temperature, config.english_temperature}},
+        {"loudness", {config.telugu_loudness_dbfs, config.other_loudness_dbfs}},
+        {"gain_db", config.output_gain_db},
+        {"telugu_read_mixed", config.telugu_read_mixed},
+    };
+    auto cache_meta = [&](const std::string& op, const std::string& text, const std::string& lang,
+                          const std::string& voice, std::optional<float> speed, std::optional<float> pitch,
+                          std::optional<float> gain, std::optional<uint32_t> seed) {
+        return json{{"v", tts::AudioCache::kVersion}, {"model", model_id}, {"config", config_id}, {"op", op},
+                    {"text", text}, {"language", lang}, {"voice", voice}, {"speed", opt_json(speed)},
+                    {"pitch", opt_json(pitch)}, {"gain_db", opt_json(gain)}, {"seed", opt_json(seed)}};
+    };
+    std::cout << "[*] Audio cache: " << audio_cache.status()
+              << (config.cache_enabled ? " (" + config.redis_url + ", TTL " + std::to_string(config.cache_ttl_seconds) + "s)" : "")
+              << std::endl;
+
     httplib::Server svr;
 
     // CORS middleware
@@ -129,7 +182,7 @@ int main(int argc, char* argv[]) {
         res.set_header("Access-Control-Allow-Origin", "*");
         res.set_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
         res.set_header("Access-Control-Allow-Headers", "Content-Type, Authorization");
-        res.set_header("Access-Control-Expose-Headers", "X-Normalized-Text");
+        res.set_header("Access-Control-Expose-Headers", "X-Normalized-Text, X-Cache");
     });
 
     // OPTIONS preflight handler
@@ -138,7 +191,7 @@ int main(int argc, char* argv[]) {
     });
 
     // 1. Health check endpoint
-    svr.Get("/health", [&tts_service, &config](const httplib::Request&, httplib::Response& res) {
+    svr.Get("/health", [&tts_service, &config, &audio_cache](const httplib::Request&, httplib::Response& res) {
         bool ready = tts_service.is_ready();
         json j = {
             {"status", ready ? "healthy" : "degraded"},
@@ -153,7 +206,8 @@ int main(int argc, char* argv[]) {
             {"max_text_chars", config.max_text_chars},
             {"other_speed_default", config.other_default_speed},
             {"languages", tts_service.loaded_languages()},
-            {"models_loaded", tts_service.readiness()}
+            {"models_loaded", tts_service.readiness()},
+            {"cache", audio_cache.status()}
         };
         res.set_content(j.dump(2), "application/json");
         res.status = ready ? 200 : 503;
@@ -194,7 +248,7 @@ int main(int argc, char* argv[]) {
     };
 
     // 3. OpenAI-compatible /v1/audio/speech endpoint
-    svr.Post("/v1/audio/speech", [&tts_service, &resolve_params](const httplib::Request& req, httplib::Response& res) {
+    svr.Post("/v1/audio/speech", [&tts_service, &resolve_params, &audio_cache, &cache_meta](const httplib::Request& req, httplib::Response& res) {
         try {
             json body = json::parse(req.body);
             std::string text = body.value("input", "");
@@ -212,21 +266,31 @@ int main(int argc, char* argv[]) {
             auto [lang, voice] = resolve_params(model, voice_req, text);
 
             std::optional<float> speed_override = parse_speed(body);
+            const auto pitch = parse_pitch(body);
+            const auto gain = parse_gain(body);
 
             auto start = std::chrono::high_resolution_clock::now();
-            std::string model_text;
-            auto wav_data = tts_service.synthesize_wav(text, lang, voice, speed_override, std::nullopt, &model_text,
-                                                       parse_pitch(body), parse_gain(body));
+            std::string cache_status;
+            auto out = audio_cache.get_or_generate(
+                cache_meta("synth", text, lang, voice, speed_override, pitch, gain, std::nullopt),
+                [&] {
+                    tts::CachedAudio r;
+                    r.audio = tts_service.synthesize_wav(text, lang, voice, speed_override, std::nullopt,
+                                                         &r.normalized_text, pitch, gain);
+                    return r;
+                },
+                parse_cache(body), cache_status);
             auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::high_resolution_clock::now() - start
             ).count();
 
             std::cout << "[Speech] Processed " << text.size() << " bytes (lang: " << lang
-                      << ", voice: " << voice << ") in " << elapsed << " ms\n";
+                      << ", voice: " << voice << ", cache: " << cache_status << ") in " << elapsed << " ms\n";
 
             // The exact characters the model read: shows what was converted or skipped.
-            res.set_header("X-Normalized-Text", percent_encode(model_text));
-            res.set_content(reinterpret_cast<const char*>(wav_data.data()), wav_data.size(), "audio/wav");
+            res.set_header("X-Normalized-Text", percent_encode(out.normalized_text));
+            res.set_header("X-Cache", cache_status);
+            res.set_content(reinterpret_cast<const char*>(out.audio.data()), out.audio.size(), "audio/wav");
             res.status = 200;
         } catch (const tts::LanguageNotLoaded& e) {
             send_error(res, 400, e.what());
@@ -241,7 +305,7 @@ int main(int argc, char* argv[]) {
     });
 
     // 4. Custom /v1/synthesize endpoint
-    svr.Post("/v1/synthesize", [&tts_service, &resolve_params](const httplib::Request& req, httplib::Response& res) {
+    svr.Post("/v1/synthesize", [&tts_service, &resolve_params, &audio_cache, &cache_meta](const httplib::Request& req, httplib::Response& res) {
         try {
             json body = json::parse(req.body);
             std::string text = body.value("text", "");
@@ -264,21 +328,31 @@ int main(int argc, char* argv[]) {
             std::optional<float> speed_override = parse_speed(body);
 
             std::optional<uint32_t> seed = parse_seed(body);
+            const auto pitch = parse_pitch(body);
+            const auto gain = parse_gain(body);
 
             auto start = std::chrono::high_resolution_clock::now();
-            std::string model_text;
-            auto wav_data = tts_service.synthesize_wav(text, lang, voice, speed_override, seed, &model_text,
-                                                       parse_pitch(body), parse_gain(body));
+            std::string cache_status;
+            auto out = audio_cache.get_or_generate(
+                cache_meta("synth", text, lang, voice, speed_override, pitch, gain, seed),
+                [&] {
+                    tts::CachedAudio r;
+                    r.audio = tts_service.synthesize_wav(text, lang, voice, speed_override, seed,
+                                                         &r.normalized_text, pitch, gain);
+                    return r;
+                },
+                parse_cache(body), cache_status);
             auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::high_resolution_clock::now() - start
             ).count();
 
             std::cout << "[Synthesize] Processed " << text.size() << " bytes (lang: " << lang
-                      << ", voice: " << voice << ") in " << elapsed << " ms\n";
+                      << ", voice: " << voice << ", cache: " << cache_status << ") in " << elapsed << " ms\n";
 
             // The exact characters the model read: shows what was converted or skipped.
-            res.set_header("X-Normalized-Text", percent_encode(model_text));
-            res.set_content(reinterpret_cast<const char*>(wav_data.data()), wav_data.size(), "audio/wav");
+            res.set_header("X-Normalized-Text", percent_encode(out.normalized_text));
+            res.set_header("X-Cache", cache_status);
+            res.set_content(reinterpret_cast<const char*>(out.audio.data()), out.audio.size(), "audio/wav");
             res.status = 200;
         } catch (const tts::LanguageNotLoaded& e) {
             send_error(res, 400, e.what());
@@ -295,7 +369,7 @@ int main(int argc, char* argv[]) {
     // 5. Mixed Telugu/English/number text -> Telugu words, then synthesized as Telugu (same engine call as
     //    /v1/synthesize). Returns audio/wav with the converted text in X-Normalized-Text (percent-encoded UTF-8);
     //    "text_only": true returns the converted text as JSON instead, without synthesis.
-    svr.Post("/v1/normalize/telugu", [&tts_service](const httplib::Request& req, httplib::Response& res) {
+    svr.Post("/v1/normalize/telugu", [&tts_service, &audio_cache, &cache_meta](const httplib::Request& req, httplib::Response& res) {
         try {
             json body = json::parse(req.body);
             std::string text = body.value("text", "");
@@ -323,18 +397,31 @@ int main(int argc, char* argv[]) {
                     ? "male" : "female";
             std::optional<float> speed_override = parse_speed(body);
             std::optional<uint32_t> seed = parse_seed(body);
+            const auto pitch = parse_pitch(body);
+            const auto gain = parse_gain(body);
 
             auto start = std::chrono::high_resolution_clock::now();
-            auto wav_data = tts_service.synthesize_wav(out, "telugu", voice, speed_override, seed, nullptr,
-                                                       parse_pitch(body), parse_gain(body));
+            std::string cache_status;
+            // Keyed on the converted text: what the model reads, and the X-Normalized-Text returned.
+            auto cached = audio_cache.get_or_generate(
+                cache_meta("normalize-telugu", out, "telugu", voice, speed_override, pitch, gain, seed),
+                [&] {
+                    tts::CachedAudio r;
+                    r.audio = tts_service.synthesize_wav(out, "telugu", voice, speed_override, seed, nullptr,
+                                                         pitch, gain);
+                    return r;
+                },
+                parse_cache(body), cache_status);
             auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::high_resolution_clock::now() - start
             ).count();
             std::cout << "[Normalize+Synthesize] " << text.size() << " -> " << out.size() << " bytes (voice: " << voice
-                      << ", english words: " << stats.lexicon + stats.letters + stats.rules << ") in " << elapsed << " ms\n";
+                      << ", english words: " << stats.lexicon + stats.letters + stats.rules
+                      << ", cache: " << cache_status << ") in " << elapsed << " ms\n";
 
             res.set_header("X-Normalized-Text", percent_encode(out));
-            res.set_content(reinterpret_cast<const char*>(wav_data.data()), wav_data.size(), "audio/wav");
+            res.set_header("X-Cache", cache_status);
+            res.set_content(reinterpret_cast<const char*>(cached.audio.data()), cached.audio.size(), "audio/wav");
             res.status = 200;
         } catch (const tts::LanguageNotLoaded& e) {
             send_error(res, 400, e.what());

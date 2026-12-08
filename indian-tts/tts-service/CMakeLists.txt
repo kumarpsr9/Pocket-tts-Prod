@@ -31,12 +31,18 @@ target_link_libraries(tts_engine
 )
 
 # Executable: HTTP Server
+# Redis audio cache (hiredis + OpenSSL SHA-256); only the server uses it.
+find_package(OpenSSL REQUIRED)
+find_library(HIREDIS_LIB hiredis REQUIRED)
 add_executable(tts_server
     src/main.cpp
+    src/audio_cache.cpp
 )
 target_link_libraries(tts_server
     tts_engine
     onnxruntime
+    ${HIREDIS_LIB}
+    OpenSSL::Crypto
     pthread
 )
 set_target_properties(tts_server PROPERTIES
